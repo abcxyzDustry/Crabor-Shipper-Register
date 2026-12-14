@@ -3413,6 +3413,13 @@ async function viewContract(type, id) {
     const d = r.data;
     _contractType = type; _contractId = id;
     const signedDate = d.signedAt ? fmtDateTime(d.signedAt) : '—';
+    // Chữ ký vẽ tay trong app (toạ độ chuẩn hoá) → SVG đúng nét; hồ sơ cũ không có
+    // thì rơi xuống hiển thị họ tên bằng font chữ thảo như trước.
+    const sigSvg = (Array.isArray(d.signature) && d.signature.length)
+      ? '<svg viewBox="0 0 100 52" preserveAspectRatio="xMidYMid meet" style="width:100%;height:100%;display:block"><g fill="none" stroke="#1a3a8f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+        + d.signature.map(path => '<polyline vector-effect="non-scaling-stroke" points="' + path.map(p => (Math.max(0, Math.min(1, Number(p[0]) || 0)) * 100).toFixed(1) + ',' + (Math.max(0, Math.min(1, Number(p[1]) || 0)) * 52).toFixed(1)).join(' ') + '"/>').join('')
+        + '</g></svg>'
+      : '';
     const rowsHtml = (d.agreement.sections || []).map(s => `<div style="margin-bottom:16px"><div style="font-weight:700;margin-bottom:6px;text-align:justify">${esc(s.title)}</div>${s.body.map(rr => rr[0] === 'li' ? `<p style="margin:3px 0 3px 18px;text-align:justify;text-indent:-14px">•&nbsp; ${esc(rr[1])}</p>` : `<p style="margin:4px 0;text-align:justify">${esc(rr[1])}</p>`).join('')}</div>`).join('');
     _contractHtml = `<div style="background:#fff;color:#141414;border:1px solid #bbb;padding:44px 52px;line-height:1.75;font-family:'Times New Roman',Georgia,serif;font-size:15px">
       <div style="text-align:center;margin-bottom:20px">
@@ -3434,7 +3441,7 @@ async function viewContract(type, id) {
         </div>
         <div style="flex:1;min-width:240px;text-align:center">
           <div style="font-weight:700;text-transform:uppercase">Bên B (${d.role === 'shipper' ? 'Đối tác giao hàng' : 'Đối tác'})</div>
-          <div style="height:78px;display:flex;align-items:flex-end;justify-content:center;font-family:'Segoe Script',cursive;font-size:1.35rem;color:#1a3a8f">${esc(d.signerName || '')}</div>
+          <div style="height:78px;display:flex;align-items:flex-end;justify-content:center;font-family:'Segoe Script',cursive;font-size:1.35rem;color:#1a3a8f">${sigSvg || esc(d.signerName || '')}</div>
           <div style="border-top:1px solid #141414;padding-top:6px;font-weight:700">${esc(d.signerName || '—')}</div>
           <div style="color:#555;font-size:.85rem">Đã ký điện tử ngày ${signedDate} · Phiên bản ${esc(d.version || '')}</div>
         </div>

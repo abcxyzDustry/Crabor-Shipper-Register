@@ -1779,6 +1779,7 @@ const shipperSchema = new mongoose.Schema({
   contractName:     { type: String, trim: true },
   contractVersion:  { type: String, default: '' },
   contractData:     { type: Object },
+  contractSignature: { type: Array }, // nét vẽ chữ ký tay (toạ độ chuẩn hoá 0..1) — app mới; hồ sơ ký bằng app cũ để trống
   contractReminderAt: { type: Date }, // mốc lần nhắc ký hợp đồng gần nhất (chặn lặp 24h)
   // Xác minh danh tính (CCCD 2 mặt + gương mặt) — bắt buộc trước khi nhận đơn
   identityVerified:  { type: Boolean, default: false },
@@ -1841,6 +1842,7 @@ const partnerBase = {
   contractName:     { type: String, trim: true },
   contractVersion:  { type: String, default: '' },
   contractData:     { type: Object },
+  contractSignature: { type: Array }, // nét vẽ chữ ký tay (toạ độ chuẩn hoá 0..1) — app mới; hồ sơ ký bằng app cũ để trống
   contractReminderAt: { type: Date }, // mốc lần nhắc ký hợp đồng gần nhất (chặn lặp 24h)
 };
 
@@ -2043,6 +2045,7 @@ adminNotes:  { type: String, trim: true },
     contractName:     { type: String, trim: true },
     contractVersion:  { type: String, default: '' },
     contractData:     { type: Object },
+    contractSignature: { type: Array }, // nét vẽ chữ ký tay (toạ độ chuẩn hoá 0..1) — app mới; hồ sơ ký bằng app cũ để trống
     contractReminderAt: { type: Date },
 }, { timestamps: true });
 
@@ -2128,6 +2131,7 @@ const rideDriverSchema = new mongoose.Schema({
   contractName:     { type: String, trim: true },
   contractVersion:  { type: String, default: '' },
   contractData:     { type: Object },
+  contractSignature: { type: Array }, // nét vẽ chữ ký tay (toạ độ chuẩn hoá 0..1) — app mới; hồ sơ ký bằng app cũ để trống
   contractReminderAt: { type: Date },
 }, { timestamps: true });
 
@@ -12176,6 +12180,27 @@ app.get("/api/admin/coco-chats/:source/:sessionId", adminAuth, async (req, res) 
   } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
 });
 
+// Validate + chuẩn hoá nét vẽ chữ ký tay: mảng các nét, mỗi nét là mảng điểm
+// [x, y] đã chuẩn hoá 0..1 theo ô ký trong app. Trả null nếu không hợp lệ/rỗng.
+function sanitizeSignatureStrokes(raw) {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 200) return null;
+  const strokes = [];
+  let total = 0;
+  for (const path of raw) {
+    if (!Array.isArray(path) || !path.length || path.length > 2000) return null;
+    const pts = [];
+    for (const pt of path) {
+      if (!Array.isArray(pt) || pt.length < 2) return null;
+      const x = Number(pt[0]), y = Number(pt[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      pts.push([Math.min(1, Math.max(0, x)), Math.min(1, Math.max(0, y))]);
+      if (++total > 5000) return null;
+    }
+    if (pts.length) strokes.push(pts);
+  }
+  return strokes.length ? strokes : null;
+}
+
 // Tải + điền sẵn FULL hợp đồng đã ký (dùng chung cho xem JSON và xuất PDF):
 // toàn văn thỏa thuận ĐÚNG như màn hình ký kết trong app (điền từ snapshot
 // contractData lúc ký, thiếu mới rơi xuống dữ liệu hồ sơ hiện tại).
@@ -12231,6 +12256,7 @@ async function loadSignedContract(type, id) {
         registerId: doc.registerId || '', phone: doc.phone || '', email: doc.email || '',
         signerName: doc.contractName || '', signedAt: doc.contractSignedAt || null,
         version: doc.contractVersion || '',
+        signature: sanitizeSignatureStrokes(doc.contractSignature),
         agreement,
       },
     };
@@ -12326,8 +12352,27 @@ function buildSignedContractPdf(data, res) {
   const ruleY = headY + 104;
   hline(ruleY, xA, xA + colW, 0.9, '#000000');
   hline(ruleY, xB, xB + colW, 0.9, '#000000');
-  if (data.signerName) {
-    // Tự thu nhỏ cỡ chữ nếu tên dài để chữ ký luôn nằm gọn trong cột Bên B
+  const sigStrokes = sanitizeSignatureStrokes(data.signature);
+  if (sigStrokes) {
+    // Vẽ lại đúng nét chữ ký tay người dùng đã ký trong app (toạ độ chuẩn hoá 0..1,
+    // viewBox chuẩn 100x52) — giữ nguyên tỉ lệ, căn giữa cột Bên B.
+    const vbW = 100, vbH = 52;
+    const scale = Math.min(colW / vbW, 50 / vbH);
+    const offX = xB + (colW - vbW * scale) / 2;
+    const baseY = ruleY - vbH * scale - 8;
+    doc.save().strokeColor('#1a3a8f').lineWidth(2.1).lineCap('round').lineJoin('round');
+    for (const path of sigStrokes) {
+      path.forEach((p, i) => {
+        const px = offX + p[0] * vbW * scale;
+        const py = baseY + p[1] * vbH * scale;
+        if (i === 0) doc.moveTo(px, py); else doc.lineTo(px, py);
+      });
+      doc.stroke();
+    }
+    doc.restore();
+  } else if (data.signerName) {
+    // Hồ sơ cũ ký bằng cách gõ tên: hiển thị tên bằng font chữ thảo đóng gói,
+    // tự thu nhỏ cỡ chữ nếu tên dài để luôn nằm gọn trong cột Bên B
     let sz = 34;
     doc.font(F.s).fontSize(sz).fillColor('#1a3a8f');
     while (sz > 16 && doc.widthOfString(data.signerName) > colW) { sz -= 2; doc.fontSize(sz); }
@@ -12369,6 +12414,14 @@ app.post("/api/contract/sign", async (req, res) => {
     const version = String(req.body?.version || 'v1').slice(0, 20);
     const snapshot = req.body?.values && typeof req.body.values === 'object'
       ? req.body.values : {};
+    // Nét vẽ chữ ký tay (app mới): mảng các nét, mỗi nét là mảng điểm [x,y] chuẩn hoá 0..1.
+    // App cũ không gửi trường này thì vẫn ký được bằng họ tên đã gõ (tương thích ngược) —
+    // quan trọng vì màn hình ký là cổng bắt buộc vào app, không được khoá người dùng bản cũ.
+    let contractSignature = null;
+    if (req.body?.signature !== undefined && req.body?.signature !== null) {
+      contractSignature = sanitizeSignatureStrokes(req.body.signature);
+      if (!contractSignature) return res.status(400).json({ success: false, message: 'Chữ ký vẽ không hợp lệ — vui lòng ký lại' });
+    }
 
     let doc = null, role = '';
     if (req.session?.shipperId) {
@@ -12400,6 +12453,7 @@ app.post("/api/contract/sign", async (req, res) => {
     doc.contractName = name;
     doc.contractVersion = version;
     doc.contractData = snapshot;
+    if (contractSignature) doc.contractSignature = contractSignature;
     await doc.save();
 
     // Partner có thể có nhiều hồ sơ module cùng SĐT (giặt là + nhà hàng...).
@@ -12410,6 +12464,7 @@ app.post("/api/contract/sign", async (req, res) => {
         contractSigned: true, contractSignedAt: doc.contractSignedAt,
         contractName: name, contractVersion: version, contractData: snapshot,
       };
+      if (contractSignature) signedFields.contractSignature = contractSignature;
       for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
         if (!M || M === Model) continue;
         await M.updateMany(
