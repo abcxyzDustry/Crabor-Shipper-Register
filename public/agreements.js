@@ -11,10 +11,6 @@ window.CRABOR_AGREEMENTS = {
     "head": [
       [
         "p",
-        "Mẫu dành cho Đối tác Giao hàng (shipper)."
-      ],
-      [
-        "p",
         "Số: {{registerId}} — Ngày: {{signedDate}}"
       ]
     ],
@@ -320,10 +316,6 @@ window.CRABOR_AGREEMENTS = {
   "partner": {
     "title": "THỎA THUẬN HỢP TÁC CUNG CẤP DỊCH VỤ TRÊN NỀN TẢNG CRABOR",
     "head": [
-      [
-        "p",
-        "Mẫu dành cho Đối tác nhà hàng, Đối tác tiệm giặt là và Đối tác giúp việc/dọn nhà."
-      ],
       [
         "p",
         "Số: {{registerId}} — Ngày: {{signedDate}}"

@@ -12258,14 +12258,20 @@ function buildSignedContractPdf(data, res) {
     size: 'A4', margins: { top: 54, bottom: 54, left: 54, right: 54 },
     info: { Title: String(data.agreement.title || 'Hợp đồng CRABOR'), Author: 'Công ty TNHH Giải pháp Công nghệ CRABOR' },
   });
+  // Chữ ký: dùng font chữ thảo đóng gói kèm server (Great Vibes / Dancing Script,
+  // đều hỗ trợ đầy đủ tiếng Việt). KHÔNG dùng Segoe Script của Windows: font đó
+  // thiếu ký tự tiếng Việt có dấu chồng (ề, ả...) nên PDF bị hiện ô vuông vỡ chữ.
+  const sigFont = (n) => pathMod.join(__dirname, 'lib', 'fonts', n);
+  let sigName = null;
+  if (fs.existsSync(sigFont('GreatVibes.ttf'))) { doc.registerFont('script', sigFont('GreatVibes.ttf')); sigName = 'script'; }
+  else if (fs.existsSync(sigFont('DancingScript-Medium.ttf'))) { doc.registerFont('script', sigFont('DancingScript-Medium.ttf')); sigName = 'script'; }
   let F;
   if (fs.existsSync(fontFile('times.ttf'))) {
     doc.registerFont('t', fontFile('times.ttf'));
     doc.registerFont('tb', fontFile('timesbd.ttf'));
     doc.registerFont('ti', fontFile('timesi.ttf'));
-    if (fs.existsSync(fontFile('segoesc.ttf'))) doc.registerFont('script', fontFile('segoesc.ttf'));
-    F = { r: 't', b: 'tb', i: 'ti', s: fs.existsSync(fontFile('segoesc.ttf')) ? 'script' : 'ti' };
-  } else F = { r: 'Times-Roman', b: 'Times-Bold', i: 'Times-Italic', s: 'Times-Italic' };
+    F = { r: 't', b: 'tb', i: 'ti', s: sigName || 'ti' };
+  } else F = { r: 'Times-Roman', b: 'Times-Bold', i: 'Times-Italic', s: sigName || 'Times-Italic' };
 
   doc.pipe(res);
   const ml = doc.page.margins.left;
@@ -12320,7 +12326,13 @@ function buildSignedContractPdf(data, res) {
   const ruleY = headY + 104;
   hline(ruleY, xA, xA + colW, 0.9, '#000000');
   hline(ruleY, xB, xB + colW, 0.9, '#000000');
-  if (data.signerName) doc.font(F.s).fontSize(20).fillColor('#1a3a8f').text(data.signerName, xB, ruleY - 34, { width: colW, align: 'center' });
+  if (data.signerName) {
+    // Tự thu nhỏ cỡ chữ nếu tên dài để chữ ký luôn nằm gọn trong cột Bên B
+    let sz = 34;
+    doc.font(F.s).fontSize(sz).fillColor('#1a3a8f');
+    while (sz > 16 && doc.widthOfString(data.signerName) > colW) { sz -= 2; doc.fontSize(sz); }
+    doc.text(data.signerName, xB, ruleY - sz - 14, { width: colW, align: 'center' });
+  }
   doc.font(F.b).fontSize(12.5).fillColor('#000000').text('Kiều Thanh Hải', xA, ruleY + 10, { width: colW, align: 'center' });
   doc.font(F.b).fontSize(12.5).text(data.signerName || '—', xB, ruleY + 10, { width: colW, align: 'center' });
   doc.font(F.r).fontSize(11).fillColor('#000000').text('Giám đốc', xA, ruleY + 32, { width: colW, align: 'center' });

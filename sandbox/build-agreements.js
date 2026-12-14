@@ -88,6 +88,9 @@ function structure(paras, named, blanks) {
     // Lưu ý: dòng người đại diện CHỈ bị bỏ ở phần chính sách pháp lý hiển thị
     // (legal-policy/mobile terms), còn trong bản thỏa thuận ký kết thì giữ
     // nguyên để mục Các bên đầy đủ thông tin như bản DOCX gốc.
+    // Bỏ dòng mô tả mẫu ở đầu thỏa thuận ("Mẫu dành cho ...") — bản ký kết
+    // là văn bản chính thức, không còn ghi chữ "Mẫu" ở đầu hợp đồng.
+    if (/^Mẫu dành cho\b/.test(p.text.trim())) continue;
     if (p.level === 1 && !doc.title) { doc.title = text; continue; }
     if (p.level === 2) {
       cur = { title: text, body: [] };
