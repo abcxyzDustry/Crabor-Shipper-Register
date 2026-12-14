@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light only">
+<meta name="theme-color" content="#B33630">
+<title>Ví Trả Sau CRABOR — Mua trước, trả sau | Hạn mức 2–32 triệu</title>
+<meta name="description" content="Ví Trả Sau CRABOR: hạn mức 2 triệu → 32 triệu theo số lần trả đúng hạn. Phí BNPL 3%/đơn, phí dịch vụ 30.000đ/tháng. eKYC, NHNN, hợp đồng 13 điều.">
+<meta name="keywords" content="ví trả sau crabor, bnpl, trả sau hà nội, hạn mức bnpl, mua trước trả sau">
+<link rel="canonical" href="https://crabor.asia/vi-tra-sau.html">
+<meta name="robots" content="index, follow">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/crabor-logo.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="shortcut icon" href="/favicon.png">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="vi_VN">
+<meta property="og:url" content="https://crabor.asia/vi-tra-sau.html">
+<meta property="og:title" content="Ví Trả Sau CRABOR — Mua trước, trả sau">
+<meta property="og:description" content="Hạn mức 2 triệu → 32 triệu. Phí BNPL 3%/đơn. eKYC, NHNN, hợp đồng 13 điều.">
+<meta property="og:image" content="https://crabor.asia/crabor-logo.png">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://crabor.asia/crabor-logo.png">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=JetBrains+Mono:wght@400;500;700&family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/landing.css?v=20261009h">
+<style>
+  /* ── PHỤ TRỢ RIÊNG CHO TRANG NÀY ───────────────────────────────────
+     landing.css đã có sẵn nav, nút, bento, chip, badge. Ở đây chỉ bổ sung
+     những thứ trang này cần: bảng hạn mức, khung video, và bố cục 2 cột. */
+  .bnpl-tiers { border: 1px solid var(--hair); }
+  .bnpl-tiers table { width: 100%; border-collapse: collapse; }
+  .bnpl-tiers th {
+    text-align: left;
+    padding: 11px 16px;
+    background: var(--forest);
+    color: var(--paper);
+    font-family: var(--f-mono);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  .bnpl-tiers td {
+    padding: 11px 16px;
+    border-top: 1px solid var(--hair);
+    font-size: 14px;
+  }
+  .bnpl-tiers tr:hover td { background: var(--paper-white); }
+  .bnpl-tiers td.v { font-family: var(--f-mono); font-weight: 700; color: var(--forest); white-space: nowrap; }
+  .bnpl-tiers tr:first-child td.v { color: var(--coral); }
+
+/* Khung video: file gốc là MÀN HÌNH DỌC 480×1038 (tỉ lệ 0.4624) — gần
+     trùng ảnh chụp 870×1884 (0.4618) mà .shot/.wire-shot dùng. Khung cũ đặt
+     16/9 + object-fit:cover nên co video vào khung ngang và CẮT mất đầu/cuối
+     màn hình, đúng triệu chứng "bị cắt". Dùng đúng tỉ lệ gốc + contain để
+     không bao giờ cắt, canh giữa và giới hạn bề rộng để video dọc không
+     chiếm cả cột. */
+  .video-frame {
+    position: relative;
+    width: 100%;
+    max-width: 340px;
+    margin-inline: auto;
+    border: 1px solid var(--hair-strong);
+    background: var(--paper-white);
+    padding: 6px 6px 0;
+    overflow: hidden;
+  }
+  .video-frame video {
+    width: 100%;
+    max-width: 100%;
+    display: block;
+    aspect-ratio: 480 / 1038;
+    object-fit: contain;
+    background: #141414;
+  }
+  .video-frame img { width: 100%; display: block; aspect-ratio: 16 / 9; object-fit: cover; }
+.video-frame figcaption {
+    margin: 0 -6px;
+    padding: 16px 20px;
+    border-top: 1px solid var(--hair);
+    background: var(--paper);
+    font-family: var(--f-mono);
+    font-size: 10px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: rgba(58, 58, 56, .55);
+  }
+  .formula {
+    margin-top: 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--hair);
+    border-left: 2px solid var(--mint);
+    background: var(--paper-white);
+    font-family: var(--f-mono);
+    font-size: 11.5px;
+    line-height: 1.8;
+    color: rgba(58, 58, 56, .82);
+  }
+  .formula b { color: var(--forest); }
+  .rule-list { margin-top: 18px; }
+  .rule-list li {
+    position: relative;
+    padding: 10px 0 10px 30px;
+    border-top: 1px solid var(--hair-soft);
+    font-size: 14.5px;
+    line-height: 1.6;
+  }
+  .rule-list li::before {
+    content: "";
+    position: absolute;
+    left: 4px; top: 19px;
+    width: 8px; height: 8px;
+    background: var(--coral);
+  }
+  .rule-list li:first-child { border-top: none; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; gap: 34px; } }
+</style>
+</head>
+<body data-legal-role="finance">
+
+<nav class="nav" id="nav">
+  <div class="nav-in">
+    <a class="nav-brand" href="/" aria-label="CRABOR — trang chủ">
+      <span class="nav-mark"><img src="/logo-512.webp?v=20261002b" alt="Logo CRABOR" width="32" height="32"></span>
+      <span class="nav-word">CRABOR</span>
+    </a>
+    <ul class="nav-links">
+      <li><a href="#mo-khoa"><i>01.</i> Điều kiện</a></li>
+      <li><a href="#han-muc"><i>02.</i> Hạn mức &amp; phí</a></li>
+      <li><a href="#huong-dan"><i>03.</i> Hướng dẫn</a></li>
+      <li><a href="#tin-nang"><i>04.</i> Tính năng</a></li>
+    </ul>
+    <div class="nav-act">
+      <button class="btn btn-ghost" data-act="box" data-box="mboxHelp">Hỗ trợ</button>
+      <a class="btn btn-solid" href="/register">Mở Ví Trả Sau</a>
+      <button class="burger" id="burger" aria-label="Mở trình đơn" aria-expanded="false"><span></span><span></span><span></span></button>
+    </div>
+  </div>
+</nav>
+
+<div class="mnav" id="mnav">
+  <a href="#mo-khoa"><i>01.</i> Điều kiện</a>
+  <a href="#han-muc"><i>02.</i> Hạn mức &amp; phí</a>
+  <a href="#huong-dan"><i>03.</i> Hướng dẫn</a>
+  <a href="#tin-nang"><i>04.</i> Tính năng</a>
+  <a class="btn btn-solid btn-block" href="/register">Mở Ví Trả Sau</a>
+</div>
+
+<main>
+
+<!-- ════════ HERO ════════ -->
+<section class="hero flush">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <div class="badge-status hero-badge">
+          <i aria-hidden="true"></i><span>Sản phẩm của CRABOR · Ra mắt đầu tháng 2/2027</span>
+        </div>
+
+        <h1 class="hero-h1">
+          <span>Ví Trả Sau</span>
+          <span><em>mua trước</em></span>
+          <span>trả sau</span>
+        </h1>
+
+        <p class="hero-sub">
+          Hạn mức 2.000.000₫ → 32.000.000₫<br>
+          <strong>Tăng dần theo số lần trả đúng hạn. Xét mỗi 6 tháng.</strong>
+        </p>
+
+        <div class="hero-cta">
+          <a class="btn btn-solid btn-lg" href="#huong-dan">Xem hướng dẫn đăng ký</a>
+          <a class="btn btn-ghost btn-lg" href="/register">Mở Ví Trả Sau ngay</a>
+        </div>
+
+        <div class="hero-stats">
+          <div class="hero-stat"><b>3%</b><span>Phí mỗi đơn</span></div>
+          <div class="hero-stat"><b>30k</b><span>Phí tháng</span></div>
+          <div class="hero-stat"><b>32tr</b><span>Hạn mức cao nhất</span></div>
+          <div class="hero-stat"><b class="txt">Hạn 24 → trả 15</b><span>Chu kỳ hằng tháng</span></div>
+        </div>
+      </div>
+
+      <div class="wire rv d1">
+        <div class="wire-grid" aria-hidden="true"></div>
+        <span class="wire-idx">FIG. 01 — HẠN MỨC</span>
+        <div class="wire-orbit" aria-hidden="true"></div>
+        <div class="wire-shot">
+          <img class="lum" src="/app/app-01.jpg" alt="Màn hình Ví Trả Sau trên ứng dụng CRABOR — hạn mức, hóa đơn cũ" width="870" height="1884" fetchpriority="high">
+        </div>
+        <div class="wire-tag"><span class="badge-status gold"><i aria-hidden="true"></i><span>Đang mở</span></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════ ĐIỀU KIỆN MỞ ════════ -->
+<section id="mo-khoa">
+  <div class="wrap">
+    <div class="two-col">
+      <div class="rv">
+        <div class="section-label">Điều kiện</div>
+        <h2 class="sec-title">Bốn điều<br><em>để mở ví</em></h2>
+        <p class="sec-sub">Điều kiện được kiểm tra tự động khi bạn đăng ký. Không cần chuẩn bị giấy tờ thủ công.</p>
+        <a class="btn btn-solid" style="margin-top:26px" href="/register">Bắt đầu đăng ký</a>
+      </div>
+
+      <div class="rv d1">
+        <ul class="rule-list">
+          <li><strong>Đã eKYC</strong> — khớn mặt và CCCD còn 2 mặt, còn hiệu lực.</li>
+          <li><strong>Điểm tin cậy ≥ 50</strong> — mốc đánh giá 60.</li>
+          <li><strong>Tổng chi tiêu tích luỹ ≥ 5.000.000₫</strong> trên CRABOR.</li>
+          <li><strong>Không hủy quá 3 đơn BNPL</strong> trong 6 tháng gần nhất.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════ HẠN MỨC & PHÍ ════════ -->
+<section id="han-muc">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <div class="section-label">Hạn mức &amp; phí</div>
+      <h2 class="sec-title">Bảng tính <em>minh bạch</em></h2>
+      <p class="sec-sub">Toàn bộ số liệu dưới đây theo Hợp đồng 13 điều đi kèm, không có khoản phí ẩn.</p>
+    </div>
+
+    <div class="two-col rv d1">
+      <div>
+        <div class="bnpl-tiers">
+          <table>
+            <thead><tr><th>Số lần trả đúng hạn</th><th>Hạn mức</th></tr></thead>
+            <tbody>
+              <tr><td>0 lần (mới)</td><td class="v">2.000.000₫</td></tr>
+              <tr><td>≥ 1 lần</td><td class="v">4.000.000₫</td></tr>
+              <tr><td>≥ 2 lần</td><td class="v">8.000.000₫</td></tr>
+              <tr><td>≥ 3 lần</td><td class="v">16.000.000₫</td></tr>
+              <tr><td>≥ 4 lần</td><td class="v">32.000.000₫</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div class="bnpl-tiers">
+          <table>
+            <thead><tr><th>Loại phí</th><th>Giá trị</th></tr></thead>
+            <tbody>
+              <tr><td>Phí BNPL</td><td class="v">3% / đơn</td></tr>
+              <tr><td>Phí dịch vụ tháng</td><td class="v">30.000₫ / tháng</td></tr>
+              <tr><td>Phí trả chậm</td><td class="v">1% / ngày</td></tr>
+              <tr><td>Phí trả góp</td><td class="v">10% / tổng HĐ</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="formula">
+          <b>Công thức:</b> finalAmount = Tổng gốc + 3% + 30k<br>
+          (nếu có GD) + trả chậm + trả góp<br>
+          <b>Ví dụ:</b> 1.000.000₫ → 30k + 30k = 1.060.000₫;<br>
+          góp 6 kỳ × 10% = 1.166.000₫
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ════════ HƯỚNG DẪN ════════ -->
+<section id="huong-dan">
+  <div class="wrap">
+    <div class="two-col">
+      <div class="rv">
+        <div class="section-label">Hướng dẫn</div>
+        <h2 class="sec-title">Năm bước<br><em>để mở ví</em></h2>
+        <p class="sec-sub">Video dưới đây được quay trực tiếp trên ứng dụng CRABOR Customer, nên khung hình giống hệt thao tác thật.</p>
+      </div>
+
+<figure class="video-frame rv d1">
+          <video controls playsinline preload="metadata"
+                 aria-label="Video hướng dẫn đăng ký Ví Trả sau CRABOR">
+            <source src="/vi-tra-sau.mp4" type="video/mp4">
+            Trình duyệt không phát được video.
+            <a href="/vi-tra-sau.mp4">Tải video MP4</a>.
+          </video>
+        <figcaption>Các bước: Mở khóa → eKYC → Ký hợp đồng → Chờ duyệt → Nhận hạn mức</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- ════════ TÍNH NĂNG ════════ -->
+<section id="tin-nang">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <div class="section-label">Tính năng</div>
+      <h2 class="sec-title">Mua trước trả sau<br><em>linh hoạt</em></h2>
+      <p class="sec-sub">Tích hợp SePay · PayOS · Ví CRABOR — mọi dịch vụ của CRABOR đều dùng được.</p>
+    </div>
+
+    <div class="bento rv d1">
+      <article class="bento-cell">
+        <div class="bento-head coral"><b>01</b> Mua trước</div>
+        <h3 class="bento-t">Thanh toán mọi đơn CRABOR</h3>
+        <p class="bento-d">Ăn, giặt, dọn, xe và hàng — tất cả tính vào một hạn mức duy nhất, trả vào ngày 15.</p>
+        <div class="mockup">
+          <div class="mock-box">
+            <div class="mock-row"><span class="k">ĐƠN</span> <span>Combo Mì 59k</span> <span class="chip chip-coral">59.000₫</span></div>
+            <div class="mock-row"><span class="k">HẠN</span> <span>15 tháng sau</span></div>
+            <div class="mock-row" style="margin-top:6px"><span class="chip chip-forest">TRẢ SAU</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="bento-cell">
+        <div class="bento-head mint"><b>02</b> Hạn mức</div>
+        <h3 class="bento-t">Tăng dần theo trả đúng hạn</h3>
+        <p class="bento-d">Mỗi lần trả đúng hạn là một bậc thang lên. Hệ thống xét mới mỗi 6 tháng một lần.</p>
+        <div class="mockup">
+          <div class="mock-box">
+            <div class="mock-row"><span class="k">LẦN 0</span> <span>2.000.000₫</span></div>
+            <div class="mock-row"><span class="k">LẦN 3</span> <span class="ok">16.000.000₫</span></div>
+            <div class="bar" style="margin-top:8px"><i class="mint" style="width:100%"></i></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="bento-cell">
+        <div class="bento-head gold"><b>03</b> Thanh toán</div>
+        <h3 class="bento-t">Ví · SePay · PayOS</h3>
+        <p class="bento-d">Trả 1 lần hoặc trả góp 6/12 kỳ. Tất cả khớp vào sổ cái ví CRABOR của bạn.</p>
+        <div class="mockup">
+          <div class="mock-box">
+            <div class="mock-row"><span class="chip chip-mint">WALLET</span> <span class="chip chip-mint">SEPAY</span> <span class="chip chip-mint">PAYOS</span></div>
+            <div class="mock-row" style="margin-top:6px"><span class="k">GÓP</span> <span>6 kỳ · 10%</span></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="bento-cell">
+        <div class="bento-head coral"><b>04</b> Pháp lý</div>
+        <h3 class="bento-t">eKYC · NHNN · 13 điều</h3>
+        <p class="bento-d">Ký hợp đồng điện tử ngay trên app, tuân thủ quy định NHNN về tín dụng tiêu dùng.</p>
+        <div class="mockup">
+          <div class="mock-box">
+            <div class="mock-row"><span class="chip chip-line">NHNN</span> <span class="chip chip-line">13 ĐIỀU</span></div>
+            <div class="mock-row" style="margin-top:6px"><span class="chip chip-mint">MÃ HÓA</span></div>
+          </div>
+        </div>
+      </article>
+    </div>
+
+    <div class="rv" style="max-width:640px;margin:52px auto 0;text-align:center">
+      <a class="btn btn-gold btn-lg" href="/register">Mở Ví Trả Sau — Miễn phí</a>
+      <p class="form-note" style="margin-top:16px">
+        <button data-act="box" data-box="mboxHelp" style="text-decoration:underline;text-underline-offset:3px;color:inherit">Khám phá CRABOR →</button>
+        hoặc <a href="/" style="text-decoration:underline;text-underline-offset:3px;color:inherit">về trang chủ</a>
+      </p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="foot">
+    <div class="foot-brand">
+      <div class="fl">
+        <span class="nav-mark"><img src="/logo-512.webp?v=20261002b" alt="Logo CRABOR" width="32" height="32"></span>
+        <span class="nav-word">CRABOR</span>
+      </div>
+      <p>Ví Trả Sau là sản phẩm tín dụng của Công ty TNHH Giải pháp công nghệ CRABOR, số 0111667984.</p>
+      <p class="co">© 2026 CRABOR TECH CO., LTD.</p>
+    </div>
+    <div>
+      <h4>Sản phẩm</h4>
+      <ul>
+        <li data-act="scroll" data-target="mo-khoa">Điều kiện mở</li>
+        <li data-act="scroll" data-target="han-muc">Bảng hạn mức</li>
+        <li data-act="scroll" data-target="han-muc">Biểu phí</li>
+        <li data-act="scroll" data-target="tin-nang">Tính năng</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Bắt đầu</h4>
+      <ul>
+        <li data-act="nav" data-target="/register">Mở Ví Trả Sau</li>
+        <li data-act="nav" data-target="/user.html">Trang khách hàng</li>
+        <li data-act="nav" data-target="/">Trang chủ</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Hỗ trợ</h4>
+      <ul>
+        <li data-act="box" data-box="mboxHelp">Trung tâm trợ giúp</li>
+        <li data-act="box" data-box="mboxFaq">Câu hỏi thường gặp</li>
+        <li data-act="box" data-box="mboxPrivacy">Chính sách bảo mật</li>
+        <li data-act="box" data-box="mboxTos">Điều khoản pháp lý</li>
+      </ul>
+    </div>
+  </div>
+  <div class="foot-bot">
+    <span>© 2026 CRABOR TECH CO., LTD. Đã đăng ký bản quyền.</span>
+    <span style="display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:var(--muted)">
+      <span>Mọi thắc mắc liên hệ <strong>support@crabor.asia</strong></span>
+      <span>Contact for work: <strong>contact@crabor.asia</strong></span>
+    </span>
+    <span style="display:flex;gap:18px">
+      <button data-act="box" data-box="mboxTos">Điều khoản</button>
+      <button data-act="box" data-box="mboxPrivacy">Bảo mật</button>
+    </span>
+  </div>
+</footer>
+
+<div class="dock" id="dock">
+  <div class="dock-in">
+    <span class="dock-label">Sẵn sàng:</span>
+    <a class="btn btn-solid btn-lg" href="/register">Mở Ví Trả Sau — Miễn phí</a>
+    <a class="btn btn-ghost" href="/user.html">Tôi là khách hàng</a>
+  </div>
+</div>
+
+<div class="mbox" id="mboxTos" role="dialog" aria-modal="true" aria-label="Điều khoản và Chính sách pháp lý">
+  <div class="mbox-in">
+    <div class="mbox-head"><button class="mbox-x" aria-label="Đóng">✕</button></div>
+    <div class="mbox-body-slot"></div>
+  </div>
+</div>
+<div class="mbox" id="mboxPrivacy" role="dialog" aria-modal="true" aria-label="Chính sách bảo mật">
+  <div class="mbox-in">
+    <div class="mbox-head"><button class="mbox-x" aria-label="Đóng">✕</button></div>
+    <div class="mbox-body-slot"></div>
+  </div>
+</div>
+<div class="mbox" id="mboxFaq" role="dialog" aria-modal="true" aria-label="Câu hỏi thường gặp">
+  <div class="mbox-in">
+    <div class="mbox-head"><button class="mbox-x" aria-label="Đóng">✕</button></div>
+    <div class="mbox-body-slot"></div>
+  </div>
+</div>
+<div class="mbox" id="mboxHelp" role="dialog" aria-modal="true" aria-label="Trung tâm trợ giúp">
+  <div class="mbox-in">
+    <div class="mbox-head">
+      <h3>Trung tâm trợ giúp</h3>
+      <button class="mbox-x" aria-label="Đóng">✕</button>
+    </div>
+    <form data-act="helpSubmit" data-on-submit>
+      <div class="form-2">
+        <div class="form-row">
+          <label for="helpName">Họ và tên <b>*</b></label>
+          <input id="helpName" type="text" placeholder="Nguyễn Văn A">
+        </div>
+        <div class="form-row">
+          <label for="helpContact">Số điện thoại <b>*</b></label>
+          <input id="helpContact" type="tel" inputmode="numeric" placeholder="0912345678">
+        </div>
+      </div>
+      <div class="form-row">
+        <label for="helpTopic">Chủ đề</label>
+        <select id="helpTopic">
+          <option value="support">Hỗ trợ chung</option>
+          <option value="payment">Thanh toán · Ví</option>
+          <option value="order">Vấn đề đơn hàng</option>
+          <option value="privacy">Quyền riêng tư</option>
+          <option value="complaint">Khiếu nại</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <label for="helpMessage">Nội dung <b>*</b></label>
+        <textarea id="helpMessage" placeholder="Mô tả câu hỏi của bạn…"></textarea>
+      </div>
+      <button class="btn btn-solid btn-block" type="submit">Gửi yêu cầu hỗ trợ</button>
+      <p id="helpOk" class="form-msg ok" style="display:none">Đã gửi yêu cầu. Chúng tôi sẽ phản hồi trong 30 phút.</p>
+      <p id="helpErr" class="form-msg err" style="display:none"></p>
+    </form>
+  </div>
+</div>
+
+<script src="/csp-handlers.js?v=20261009h"></script>
+<script src="/legal-policy.js?v=20261029a"></script>
+<script src="/legal-render.js?v=20261009h"></script>
+<script src="/landing.js?v=20261009h"></script>
+</body>
+</html>

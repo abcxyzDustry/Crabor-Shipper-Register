@@ -1,0 +1,57 @@
+{
+  "name": "crabor-server-console",
+  "productName": "CRABOR Server",
+  "version": "1.0.0",
+  "description": "Quan ly backend CRABOR + Cloudflare Tunnel -> crabor.asia",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "asia.crabor.server",
+    "productName": "CRABOR Server",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer.js",
+      "net-watchdog.js",
+      "net-alert.html",
+      "net-alert.js",
+      "index.html",
+      "bin/**/*",
+      "cloudflared-config.yml",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "bin/**/*",
+      "cloudflared-config.yml"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "CRABOR-Server-Setup-${version}.${ext}",
+      "signAndEditExecutable": false
+    },
+    "forceCodeSigning": false,
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

@@ -1,0 +1,44 @@
+# =============================================================================
+#  Cloudflare Tunnel — CRABOR (chế độ quản lý CỤC BỘ)
+#
+#  Vì sao dùng file này thay vì --token:
+#  Chạy bằng --token nghĩa là tunnel ở chế độ "remotely-managed" — phần định
+#  tuyến hostname phải khai báo trên dashboard Cloudflare (Zero Trust),
+#  không nằm trên máy. Dùng credentials-file + file này thì toàn bộ định
+#  tuyến nằm trong repo, tự kiểm tra được, không sửa gì trên web.
+#
+#  ĐỔI HOSTNAME Ở ĐÂY khi thêm subdomain mới (ví dụ admin.crabor.asia).
+# =============================================================================
+
+tunnel: crabor-prod
+credentials-file: C:/Users/Admin/.cloudflared/2db56dde-799e-4c36-8661-07b1a4e5866f.json
+
+# Cloudflare chỉ hỗ trợ HTTP/2 tới origin cho các phiên bình thường; long-poll
+# và WebSocket cần timeout dài hơn mặc định 100s, nên tách riêng socket host.
+ingress:
+  # ── Web app + API ────────────────────────────────────────────────────────
+  - hostname: crabor.asia
+    service: http://localhost:3001
+    originRequest:
+      connectTimeout: 30s
+      keepAliveTimeout: 90s
+      keepAliveConnections: 100
+
+  # www trỏ cùng backend. Cloudflare tự phục vụ chứng chỉ cho www nên không
+  # cần redirect — cứ phục vụ thẳng, tránh thêm một lần bộ nhớ đệm.
+  - hostname: www.crabor.asia
+    service: http://localhost:3001
+    originRequest:
+      connectTimeout: 30s
+      keepAliveTimeout: 90s
+
+  # ── WebSocket / socket.io ────────────────────────────────────────────────
+  - hostname: socket.crabor.asia
+    service: http://localhost:3001
+    originRequest:
+      connectTimeout: 30s
+      keepAliveTimeout: 3600s
+      noHappyEyeballs: false
+
+  # ── Mọi hostname khác → từ chối ──────────────────────────────────────────
+  - service: http_status:404

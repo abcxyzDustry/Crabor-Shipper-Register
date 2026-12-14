@@ -1,0 +1,200 @@
+/* ==========================================================================
+   PAYMENT — ghi đè design system "Technical Minimalist" cho trang thanh toán
+   tài khoản Shipper.
+
+   Nguyên tắc: KHÔNG sửa markup và JS của payment.html. Trang đó điều khiển
+   QR, hẹn giờ, xác nhận thanh toán qua các id cụ thể (qrImg, timerVal,
+   btnPaid, toast…). Đụng vào markup là rủi ro mất chức năng tiền thật.
+   Vì vậy file này chỉ lớp ngoài: đổi màu, chữ, đường kẻ — giữ nguyên mọi
+   thuộc tính layout (position/inset/flex/grid) của bản gốc.
+
+   Nạp sau <style> gốc nên thắng khi trùng độ ưu tiên.
+   ========================================================================== */
+
+/* ── 1. TOKEN ────────────────────────────────────────────────────────── */
+:root {
+  --coral:  #FF8C69;
+  --coral2: #E86A45;
+  --cream:  #3A3A38;          /* chữ chính — đổi từ kem sang xám kỹ thuật */
+  --gold:   #F4D35E;
+  --green:  #B33630;          /* xanh rừng thay cho xanh lá cũ */
+  --green2: #8E2A24;
+  --bg:     #F7F7F5;          /* nền giấy */
+  --card:   #FFFFFF;
+  --border: rgba(58, 58, 56, .20);   /* hairline 1px */
+  --hair-strong: rgba(58, 58, 56, .30);
+  --forest: #B33630;
+  --mint:   #e9b6b4;
+  --font:   'General Sans', 'Be Vietnam Pro', system-ui, sans-serif;
+  --mono:   'JetBrains Mono', ui-monospace, monospace;
+}
+
+/* ── 2. NỀN ──────────────────────────────────────────────────────────────
+   Bỏ 2 vệt radial-gradient đỏ/vàng của bản gốc, nay dùng nền phẳng.
+   Trước đây còn thêm hoạ tiết ô gạch (ô SVG 240×240) — đã bỏ cho khớp
+   phần còn lại của sản phẩm. */
+body {
+  background-color: var(--bg);
+  color: var(--cream);
+}
+body::before { display: none !important; }
+
+/* ── 3. PHẲNG: bỏ bóng đổ, bo góc chỉ 0px hoặc 2px ──────────────────── */
+.card,
+.plan-strip, .qr-frame, .ty-card, .ty-block, .ty-uniform,
+.refund-badge, .expired-wrap, .otp-box, .toast {
+  box-shadow: none !important;
+  border-radius: 2px !important;
+}
+.plan-icon, .ty-crab img, .expired-icon, .success-icon {
+  border-radius: 2px !important;
+}
+.copy-btn, .btn-paid, .btn-later, .btn-refresh, .btn-check-status {
+  border-radius: 2px !important;
+  box-shadow: none !important;
+}
+.qr-corner { border-radius: 0 !important; }
+
+/* ── 4. CHỮ ──────────────────────────────────────────────────────────── */
+.header-title, .ty-title, .expired-title {
+  font-family: 'Space Grotesk', 'Be Vietnam Pro', sans-serif !important;
+  font-weight: 700 !important;
+  letter-spacing: -.03em !important;
+  color: var(--forest) !important;
+}
+.plan-name, .ty-sub, .timer-label, .bank-key, .sc-label, .module-desc {
+  letter-spacing: normal;
+}
+.mono, .bank-val.mono, .ty-reg-id, .timer-val {
+  font-family: var(--mono) !important;
+  letter-spacing: .06em;
+}
+.plan-tagline, .header-sub, .ty-block-body, .ty-uniform-text {
+  color: rgba(58, 58, 56, .68) !important;
+}
+
+/* ── 5. VIỀN HAIRLINE ─────────────────────────────────────────────────── */
+.card {
+  background: var(--card) !important;
+  border: 1px solid var(--hair-strong) !important;
+}
+.plan-strip {
+  background: var(--paper, #F7F7F5) !important;
+  border: 1px solid var(--border) !important;
+  border-left: 2px solid var(--coral) !important;
+}
+.qr-frame {
+  background: #FFFFFF !important;
+  border: 1px solid var(--hair-strong) !important;
+}
+.qr-corner { border-color: var(--forest) !important; }
+.bank-info {
+  background: var(--paper, #F7F7F5) !important;
+  border: 1px solid var(--border) !important;
+}
+.bank-row { border-bottom: 1px solid var(--border) !important; }
+.bank-key { color: rgba(58, 58, 56, .55) !important; }
+.bank-val { color: var(--forest) !important; }
+.bank-val.amount { color: var(--coral) !important; font-weight: 700; }
+
+/* ── 6. NÚT ───────────────────────────────────────────────────────────── */
+.btn-paid {
+  background: var(--forest) !important;
+  color: #F7F7F5 !important;
+  border: 1px solid var(--forest) !important;
+}
+.btn-paid:hover { background: var(--green2) !important; }
+.btn-later {
+  background: transparent !important;
+  color: var(--forest) !important;
+  border: 1px solid var(--forest) !important;
+}
+.btn-later:hover { background: var(--forest) !important; color: #F7F7F5 !important; }
+.btn-refresh {
+  background: var(--gold) !important;
+  color: #8E2A24 !important;
+  border: 1px solid var(--gold) !important;
+}
+.btn-check-status {
+  background: var(--forest) !important;
+  color: #F7F7F5 !important;
+  border: 1px solid var(--forest) !important;
+  border-radius: 2px !important;
+  text-decoration: none;
+}
+.copy-btn {
+  background: transparent !important;
+  border: 1px solid var(--hair-strong) !important;
+  color: var(--forest) !important;
+  font-family: var(--mono) !important;
+}
+.copy-btn:hover { background: var(--forest) !important; color: #F7F7F5 !important; }
+
+/* ── 7. NHÃN MONO ─────────────────────────────────────────────────────── */
+.plan-slots, .timer-label, .ty-block-title {
+  font-family: var(--mono) !important;
+  font-size: 10px !important;
+  letter-spacing: .12em !important;
+  text-transform: uppercase;
+  color: rgba(58, 58, 56, .60) !important;
+}
+.plan-slots {
+  border: 1px solid var(--hair-strong) !important;
+  background: transparent !important;
+  padding: 4px 12px !important;
+  border-radius: 2px !important;
+}
+
+/* ── 8. HUY HIỆU / GHI CHÚ ────────────────────────────────────────────── */
+.refund-badge {
+  background: rgba(233,182,180, .16) !important;
+  border: 1px solid rgba(59,28,27, .28) !important;
+  color: var(--forest) !important;
+}
+.refund-badge strong { color: var(--forest) !important; }
+.ty-uniform {
+  background: rgba(244, 211, 94, .16) !important;
+  border: 1px solid rgba(58, 58, 56, .22) !important;
+  color: var(--cream) !important;
+}
+.ty-reg-id {
+  background: #FFFFFF !important;
+  border: 1px solid var(--hair-strong) !important;
+  color: var(--forest) !important;
+}
+.expired-title { color: var(--coral) !important; }
+
+/* ── 9. LOGO + TIÊU ĐỀ ───────────────────────────────────────────────── */
+.header-logo, .ty-crab img { box-shadow: none !important; }
+.toast {
+  background: var(--forest) !important;
+  color: #F7F7F5 !important;
+  border: 1px solid var(--forest) !important;
+}
+/* Khối cảm ơn: nhấn mạnh bằng xanh rừng, không dùng --cream vì ở bản gốc
+   token này là màu kem trên nền tối; đổi sang xám kỹ thuật thì chữ nhấn mạnh
+   sẽ mờ mất. */
+.ty-body strong { color: var(--forest) !important; }
+.ty-body a { color: var(--forest) !important; text-decoration: underline; text-underline-offset: 3px; }
+.ty-block-body { color: rgba(58, 58, 56, .68) !important; }
+
+/* ── 10. DỮ LIỆU CŨ CÒN NHỮNG CHỖ ĐỔ MÀU CỨNG ─────────────────────────
+   Bản gốc có vài chỗ viết màu trực tiếp (không qua token) cho phần sạp
+   nền tối. Ép lại ở đây để trang không còn mảng tối nào sót lại. */
+.qr-section, .ty-hero { background: transparent !important; }
+
+/* ── 11. MÀN HÌNH LỖI — do JS sinh bằng inline style ────────────────────
+   showError() dựng HTML bằng template literal với style="..." viết tay,
+   nên không ghi đè được bằng selector thường. Ở bản gốc nền tối nên màu
+   kem rgba(245,240,220,.5) còn đọc được; đổi sang nền giấy thì gần như
+   tàng hình. Phải ép !important mới sửa được. */
+#loadingScreen > div > div:nth-child(3) { color: rgba(58, 58, 56, .62) !important; }
+#loadingScreen a {
+  background: var(--forest) !important;
+  color: #F7F7F5 !important;
+  border: 1px solid var(--forest) !important;
+  border-radius: 2px !important;
+  text-decoration: none !important;
+  box-shadow: none !important;
+}
+#loadingScreen a:hover { background: var(--green2) !important; }

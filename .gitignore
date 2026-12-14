@@ -1,0 +1,35 @@
+﻿node_modules/
+*.log
+.DS_Store
+.env
+.env.*
+!.env.example
+# Visa Developer keys - NEVER COMMIT
+keys/
+*.pem
+*.crt
+visa-test.js
+visa-probe.js
+check_elig2.js
+db-check.js
+
+# Backup public trÆ°á»›c khi nĂ©n áº£nh (khĂ´ng commit)
+public_backup_*/
+
+# Cloudflare Tunnel token â€” SECRET. Ai cĂ³ lĂ  Ä‘iá»u khiá»ƒn Ä‘Æ°á»£c tunnel cá»§a báº¡n.
+deploy/tunnel-id.txt
+*.tunnel-id
+# Cloudflare credentials (táº¡o bá»Ÿi `cloudflared tunnel create`)
+*.json
+!package.json
+!package-lock.json
+
+# ---- Electron app quáº£n lĂ½ server (server-console) ----
+server-console/node_modules/
+server-console/dist/
+server-console/bin/*.exe
+server-console/out/
+# Electron khĂ´ng cáº§n devDependencies khi cháº¡y app, chá»‰ cáº§n khi build
+server-console/npm-debug.log
+# File sinh ra khi chay sandbox/mail-preview.js - tai lai de xem
+sandbox/mail-preview.html

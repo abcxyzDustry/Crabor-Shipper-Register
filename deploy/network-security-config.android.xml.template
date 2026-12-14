@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Certificate pinning cho crabor.asia — Android.
+
+  CHƯA BẬT. Xem deploy/CERT-PINNING.md trước khi dùng.
+  Sai pin = app mất mạng hoàn toàn, không gỡ được từ xa.
+
+  Pin bên dưới lấy ngày 2026-10-07 từ chứng thư ECDSA do Cloudflare cấp
+  (CN=crabor.asia, issuer Google Trust Services WE1).
+  Chạy lại deploy\get-cert-pins.ps1 trước MỖI lần phát hành.
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">crabor.asia</domain>
+
+        <!--
+          Pin SPKI SHA-256 của chứng thư leaf.
+          Cloudflare có thể cấp chứng thư RSA cho client khác; nếu thiết bị
+          nhận RSA mà chỉ có pin ECDSA thì app sẽ không kết nối được.
+          Thêm pin dự phòng cho Cloudflare Inc ECC CA-3 và RSA CA-1 LẤY TỪ
+          https://developers.cloudflare.com/ssl/reference/cloudflare-certificates/
+          ĐỪNG bỏ pin ứng cứu từ nguồn không tin cậy.
+        -->
+        <pin-set>
+            <pin digest="SHA-256">qYTeRVAraMADKUal2TKSKYsegmP2qthI6/z8P5VoMlQ=</pin>
+        </pin-set>
+
+        <!--
+          Chặn app tin vào CA do người dùng tự cài (proxy MITM).
+          user="false" nghĩa là CA do người dùng thêm vào sẽ KHÔNG được tin.
+          Cần có pin-set ở trên thì mới có tác dụng bảo vệ thật.
+        -->
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

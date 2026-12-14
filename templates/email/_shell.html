@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="vi" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<meta name="format-detection" content="telephone=no,address=no,email=no,date=no">
+<title>{{TITLE}}</title>
+<!--[if mso]>
+<noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript>
+<![endif]-->
+<style>
+  /* ──────────────────────────────────────────────────────────────────────────
+     CRABOR — HỆ THỐNG EMAIL
+     Bám theo landing page (public/landing.css): nền giấy #F7F7F5, hoạ tiết
+     ô gạch, chữ đen, đỏ CRABOR và san hô chỉ làm màu nhấn.
+
+     Ba ràng buộc định hình cách dựng mail:
+       1. KHÔNG dùng box-shadow / gradient / mix-blend-mode. Outlook (Word
+          engine) bỏ qua, Gmail bỏ, còn một số client hiện khung trắng.
+       2. KHÔNG dùng rgba() cho border. Nhiều client bỏ qua alpha trên viền,
+          viền thành đen đặc. Màu viền đã TRƯỚC khi blend với nền giấy rồi
+          đặt thẳng (xem bảng token dưới).
+       3. Font đặt theo thứ tự webfont → dự phòng hệ thống, y hệt landing.css.
+          Gmail và Outlook chặn Google Fonts nên Space Grotesk / General Sans /
+          JetBrains Mono gần như không bao giờ hiện; vẫn giữ ở đầu để client
+          cho phép thì dùng đúng bản, còn lại rơi về font có sẵn.
+  ────────────────────────────────────────────────────────────────────────── */
+
+  /* TOKEN — cùng bộ biến với landing.css
+     ── Nền ────────────────────────────────────────────────────────────────
+     #F7F7F5  paper       nền trang — trắng của giấy
+     #FFFFFF  card        mặt phẳng trong khung
+     ── Chữ: đen, theo yêu cầu ─────────────────────────────────────────────
+     #0A0A0A  ink         tiêu đề và nội dung
+     #3A3A38  grid        nhãn mono, chữ phụ (gần đen)
+     #5A5A58  grid-muted  chữ thưa, 5.5:1 trên giấy
+     #8C4D3A  coral-ink   cảnh báo khẩn, 6.1:1
+     ── Kẻ (đã blend sẵn, không dùng rgba) ─────────────────────────────────
+     #E0E0DE  hair        grid 12%
+     #D1D1CF  hair-1      grid 20%  ← --hair của landing.css
+     ── Nhấn ───────────────────────────────────────────────────────────────
+     #B33630  forest      nút đặc, logo
+     #FF8C69  coral       #e9b6b4  mint       #F4D35E  gold
+     Ba màu sáng: chỉ làm THANH hoặc NỀN chip với chữ đen (5.3:1 / 10.2:1 /
+     8.3:1). TUYỆT ĐỐI không làm màu chữ trên giấy — coral gốc 2.1:1,
+     mint 1.1:1, gold 1.4:1, không đọc được.
+  */
+  body { margin:0; padding:0; width:100% !important; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%; }
+  table { border-collapse:collapse; mso-table-lspace:0; mso-table-rspace:0; }
+  img { -ms-interpolation-mode:bicubic; border:0; height:auto; line-height:100%; outline:none; text-decoration:none; }
+  a { color:#0A0A0A; }
+  .ExternalClass, .ExternalClass * { line-height:100%; }
+
+
+  @media screen and (max-width:600px) {
+    .sm-pad  { padding-left:16px !important; padding-right:16px !important; }
+    .sm-hide { display:none !important; }
+    .sm-center { text-align:center !important; }
+    .sm-btn   { display:block !important; width:100% !important; }
+    .sm-title { font-size:26px !important; line-height:30px !important; }
+  }
+</style>
+</head>
+
+<body style="margin:0;padding:0;background-color:#F7F7F5;">
+<div role="article" aria-roledescription="email" aria-label="{{TITLE}}" lang="vi" style="width:100%;background-color:#F7F7F5;font-family:'General Sans','Be Vietnam Pro',system-ui,-apple-system,'Segoe UI',Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;">
+
+  <!-- ══ PREHEADER ══
+       Dòng ẩn hiện trong hộp thư — đây là thứ người dùng đọc TRƯỚC khi mở mail.
+       Client tự điền dòng này nếu để trống ("Xin chào…"), giảm tỉ lệ mở. -->
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;color:#F7F7F5;opacity:0;">
+    {{PREHEADER}}
+    &#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+    &#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+    &#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+    &#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;
+  </div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#F7F7F5;">
+    <tr>
+      <td align="center" class="sm-pad" style="padding:20px 12px 36px;">
+
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+          <tr><td style="height:14px;line-height:14px;font-size:0;">&nbsp;</td></tr>
+        </table>
+
+        <!-- ══ THANH TIÊU ĐỀ ══
+             Logo ảnh thật của ứng dụng. Đổi sang WebP để nhẹ hơn sẽ hỏng:
+             Gmail và Outlook không đọc WebP. Dùng PNG 192×192 hiện ở 32px là
+             đủ nét trên màn hình Retina. -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+          <tr>
+            <td style="border:1px solid #D1D1CF;background-color:#FFFFFF;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td width="118" style="padding:16px 0 16px 16px;vertical-align:middle;">
+                    <a href="{{BASE_URL}}" target="_blank" style="text-decoration:none;">
+                      <img src="{{BASE_URL}}/crabor-logo-full.png" width="86" alt="CRABOR"
+                           style="width:86px;height:auto;border:0;border-radius:0;display:block;outline:none;text-decoration:none;" />
+                    </a>
+                  </td>
+                  <td style="padding:16px 16px 16px 12px;vertical-align:middle;">
+                    <div style="font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.1em;color:#5A5A58;padding-top:2px;">Hệ thống dịch vụ toàn diện</div>
+                  </td>
+                  <td class="sm-hide" align="right" style="padding:14px 16px 14px 0;vertical-align:middle;white-space:nowrap;">
+                    <span style="display:inline-block;border:1px solid #D1D1CF;padding:4px 10px;font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:12px;letter-spacing:0.1em;text-transform:uppercase;color:#0A0A0A;">{{SECTION_LABEL}}</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+          <tr><td style="height:10px;line-height:10px;font-size:0;">&nbsp;</td></tr>
+        </table>
+
+        <!-- ══ KHUNG NỘI DUNG ══
+             Dải nhấn 2px + 4 dấu góc chữ L. Nội dung do từng template con điền. -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+          <tr>
+            <td style="border:1px solid #D1D1CF;background-color:#FFFFFF;">
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="height:2px;line-height:2px;font-size:0;background-color:{{ACCENT}};">&nbsp;</td>
+                </tr>
+              </table>
+
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td width="10" style="padding:10px 0 0 10px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:10px;height:10px;border-top:2px solid #0A0A0A;border-left:2px solid #0A0A0A;background-color:#FFFFFF;font-size:0;line-height:0;">&nbsp;</td></tr></table></td>
+                  <td style="padding:10px 0 0 10px;font-size:0;line-height:0;">&nbsp;</td>
+                  <td style="padding:10px 10px 0 0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:10px;height:10px;border-top:2px solid #0A0A0A;border-right:2px solid #0A0A0A;background-color:#FFFFFF;font-size:0;line-height:0;">&nbsp;</td></tr></table></td>
+                </tr>
+                <tr>
+                  <td colspan="3" style="padding:22px 30px 26px;">
+{{CONTENT}}
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:0 0 10px 10px;font-size:0;line-height:0;">&nbsp;</td>
+                  <td style="padding:0;font-size:0;line-height:0;">&nbsp;</td>
+                  <td style="padding:0 10px 10px 0;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="width:10px;height:10px;border-bottom:2px solid #0A0A0A;border-right:2px solid #0A0A0A;background-color:#FFFFFF;font-size:0;line-height:0;">&nbsp;</td></tr></table></td>
+                </tr>
+              </table>
+
+            </td>
+          </tr>
+        </table>
+
+        <!-- ══ CHÂN TRANG ══ -->
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;">
+          <tr>
+            <td class="sm-pad" style="padding:18px 4px 0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="border-top:1px solid #D1D1CF;font-size:0;line-height:0;">&nbsp;</td>
+                </tr>
+              </table>
+              <p style="margin:14px 0 0;font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:17px;letter-spacing:0.06em;color:#5A5A58;">
+                Email tự động từ hệ thống CRABOR · không trả lời trực tiếp
+              </p>
+              <p style="margin:6px 0 0;font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:17px;letter-spacing:0.06em;color:#5A5A58;">
+                Mọi thắc mắc và câu hỏi, vui lòng gửi tới
+                <a href="mailto:support@crabor.asia" target="_blank" style="color:#0A0A0A;text-decoration:underline;">support@crabor.asia</a>
+              </p>
+              <p style="margin:6px 0 0;font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:17px;letter-spacing:0.06em;color:#5A5A58;">
+                Bạn nhận email này vì đã có tài khoản tại
+                <a href="{{BASE_URL}}" target="_blank" style="color:#0A0A0A;text-decoration:underline;">{{BASE_URL}}</a>
+              </p>
+              <p style="margin:6px 0 0;font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:17px;letter-spacing:0.06em;color:#5A5A58;">
+                © {{YEAR}} CÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ CRABOR
+              </p>
+              <p style="margin:10px 0 0;font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:17px;letter-spacing:0.06em;color:#5A5A58;">
+                *Lưu ý: email có thể đến trễ vì nghẹn mạng hoặc sự cố ngoài ý muốn.
+                Cảm ơn bạn đã tin tưởng sử dụng dịch vụ của CRABOR.
+              </p>
+              <p style="margin:10px 0 0;font-family:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:17px;letter-spacing:0.06em;color:#5A5A58;">
+                Không thấy email? Kiểm tra thư mục spam hoặc
+                <a href="{{BASE_URL}}" target="_blank" style="color:#0A0A0A;text-decoration:underline;">mở CRABOR</a> để đăng nhập.
+              </p>
+            </td>
+          </tr>
+        </table>
+
+
+      </td>
+    </tr>
+  </table>
+</div>
+</body>
+</html>

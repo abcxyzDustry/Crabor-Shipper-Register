@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<!-- CSP: không có 'unsafe-inline' cho script. Script nằm ở file riêng. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+<title>CRABOR — Mất mạng</title>
+<style>
+  :root { --bg:#1a0d0d; --card:#2b0f0f; --line:#5c1f1f; --txt:#F5F0DC; --dim:#b9a9a4; --warn:#FFB020; --bad:#ff5c5c; --ok:#3ddc84; }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; background:var(--bg); color:var(--txt);
+    font-family:'Segoe UI',system-ui,-apple-system,sans-serif;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    height:100vh; padding:20px; text-align:center;
+    -webkit-user-select:none; user-select:none;
+  }
+  .icon { font-size:44px; line-height:1; margin-bottom:10px; }
+  h1 { margin:0 0 8px; font-size:19px; font-weight:800; letter-spacing:-.3px; }
+  .big { font-size:52px; font-weight:900; line-height:1; margin:6px 0 10px; color:var(--warn); font-variant-numeric:tabular-nums; }
+  p { margin:0 0 6px; font-size:13px; color:var(--dim); line-height:1.6; }
+  .why { font-family:Consolas,'JetBrains Mono',monospace; font-size:11px; color:var(--dim); margin-bottom:14px; }
+  .card { width:100%; max-width:380px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px 16px; margin-bottom:14px; text-align:left; }
+  .card b { display:block; font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--dim); margin-bottom:6px; }
+  .card p { color:var(--txt); margin:0; }
+  .btns { display:flex; gap:10px; width:100%; max-width:380px; }
+  button { flex:1; font-family:inherit; font-size:14px; font-weight:800; padding:12px 14px; border-radius:11px; border:1px solid var(--line); background:#241012; color:var(--txt); cursor:pointer; }
+  button.primary { background:var(--ok); color:#06210f; border-color:transparent; }
+  button:hover { filter:brightness(1.12); }
+</style>
+</head>
+<body>
+  <div class="icon" id="ico">📡</div>
+  <h1 id="ttl">Mất kết nối Internet</h1>
+  <div class="big" id="cd">—</div>
+  <p id="sub">Máy sẽ tự khởi động lại khi hết thời gian chờ.</p>
+  <div class="why" id="why"></div>
+
+  <div class="card">
+    <b>Sau khi khởi động lại</b>
+    <p>CRABOR Server tự chạy lại khi bạn đăng nhập Windows, rồi tự bật backend và Cloudflare Tunnel — crabor.asia hoạt động trở lại. Bạn không cần làm gì thêm.</p>
+  </div>
+
+  <div class="card">
+    <b>Ý nghĩa</b>
+    <p>Thường là WiFi rớt hoặc router treo. Nếu mạng đã về trong lúc đếm ngược, máy sẽ không khởi động lại.</p>
+  </div>
+
+  <div class="btns">
+    <button class="primary" id="cancel">Giữ máy, hủy khởi động lại</button>
+  </div>
+
+<script src="./net-alert.js"></script>
+</body>
+</html>

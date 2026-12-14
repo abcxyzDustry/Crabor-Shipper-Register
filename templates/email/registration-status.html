@@ -1,0 +1,141 @@
+<!-- ══════ HÀNG ĐỢI: chờ duyệt ══════
+     Nhấn gold — trạng thái trung tính, khẩn độ không cao. -->
+{{#WAITING}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;">
+  <tr>
+    <td width="2" style="width:2px;background-color:#F4D35E;font-size:0;line-height:0;">&nbsp;</td>
+    <td style="padding:0 0 0 9px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.16em;text-transform:uppercase;color:#5A5A58;">Hồ sơ {{REGISTER_ID}}</td>
+  </tr>
+</table>
+
+<h1  class="sm-title" style="margin:0 0 10px;font-family:'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif;font-size:32px;line-height:34px;font-weight:700;letter-spacing:-0.9px;color:#0A0A0A;">Đã nhận hồ sơ</h1>
+
+<p  style="margin:0 0 22px;font-size:14px;line-height:22px;color:#3A3A38;">
+  Hồ sơ <span  style="color:#0A0A0A;font-weight:700;">{{REGISTER_ID}}</span> đang chờ đội ngũ CRABOR xét duyệt.
+</p>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"  style="background-color:#F7F7F5;border:1px solid #D1D1CF;">
+  <tr><td style="padding:16px 18px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+      <tr>
+        <td  style="padding:0 0 9px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;letter-spacing:0.04em;color:#5A5A58;">Dịch vụ</td>
+        <td  align="right" style="padding:0 0 9px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;font-weight:700;color:#0A0A0A;">{{SERVICE_NAME}}</td>
+      </tr>
+      <tr><td  colspan="2" style="border-top:1px solid #D1D1CF;font-size:0;line-height:0;">&nbsp;</td></tr>
+      <tr>
+        <td  style="padding:9px 0;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;letter-spacing:0.04em;color:#5A5A58;">Họ tên</td>
+        <td  align="right" style="padding:9px 0;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;font-weight:700;color:#0A0A0A;">{{FULL_NAME}}</td>
+      </tr>
+      <tr><td  colspan="2" style="border-top:1px solid #D1D1CF;font-size:0;line-height:0;">&nbsp;</td></tr>
+      <tr>
+        <td  style="padding:9px 0;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;letter-spacing:0.04em;color:#5A5A58;">Khu vực</td>
+        <td  align="right" style="padding:9px 0;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;font-weight:700;color:#0A0A0A;">{{DISTRICT}}</td>
+      </tr>
+      <tr><td  colspan="2" style="border-top:1px solid #D1D1CF;font-size:0;line-height:0;">&nbsp;</td></tr>
+      <tr>
+        <td  style="padding:9px 0 0;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;letter-spacing:0.04em;color:#5A5A58;">Phí đăng ký</td>
+        <td  align="right" style="padding:9px 0 0;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:16px;font-weight:700;color:{{FEE_COLOR}};">{{FEE_STATUS}}</td>
+      </tr>
+    </table>
+  </td></tr>
+</table>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="height:16px;line-height:16px;font-size:0;">&nbsp;</td></tr>
+</table>
+
+<p  style="margin:0;font-size:13px;line-height:21px;color:#3A3A38;">{{WAITING_NOTE}}</p>
+{{/WAITING}}
+
+<!-- ══════ KỲ VĂNG: bị từ chối ══════
+     Nhấn coral — kết quả tiêu cực. -->
+{{#REJECTED}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;">
+  <tr>
+    <td width="2" style="width:2px;background-color:#FF8C69;font-size:0;line-height:0;">&nbsp;</td>
+    <td style="padding:0 0 0 9px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.16em;text-transform:uppercase;color:#5A5A58;">Hồ sơ {{REGISTER_ID}}</td>
+  </tr>
+</table>
+
+<h1  class="sm-title" style="margin:0 0 10px;font-family:'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif;font-size:32px;line-height:34px;font-weight:700;letter-spacing:-0.9px;color:#0A0A0A;">Hồ sơ chưa<br />được duyệt</h1>
+
+<p  style="margin:0 0 22px;font-size:14px;line-height:22px;color:#3A3A38;">
+  Hồ sơ <span  style="color:#0A0A0A;font-weight:700;">{{REGISTER_ID}}</span> chưa vượt qua bước xét duyệt.
+</p>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"  style="background-color:#FDF0EB;border:1px solid #F3D5C8;border-left:2px solid #FF8C69;">
+  <tr><td style="padding:14px 16px;">
+    <p  style="margin:0 0 6px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.14em;text-transform:uppercase;color:#8C4D3A;">Lý do</p>
+    <p  style="margin:0;font-size:14px;line-height:21px;color:#3A3A38;">{{REJECT_REASON}}</p>
+  </td></tr>
+</table>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="height:20px;line-height:20px;font-size:0;">&nbsp;</td></tr>
+</table>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" align="center">
+  <tr><td align="center">
+    <a href="{{APP_URL}}" target="_blank"  class="sm-btn" style="display:inline-block;background-color:#FFFFFF;color:#0A0A0A;padding:14px 28px;border:1px solid #B33630;border-radius:2px;text-decoration:none;font-family:'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;letter-spacing:-0.2px;">Cập nhật hồ sơ</a>
+  </td></tr>
+</table>
+{{/REJECTED}}
+
+<!-- ══════ ĐÃ DUYỆT ══════
+     Nhấn mint — kết quả tích cực. -->
+{{#APPROVED}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px;">
+  <tr>
+    <td width="2" style="width:2px;background-color:#e9b6b4;font-size:0;line-height:0;">&nbsp;</td>
+    <td style="padding:0 0 0 9px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.16em;text-transform:uppercase;color:#5A5A58;">Hồ sơ {{REGISTER_ID}}</td>
+  </tr>
+</table>
+
+<h1  class="sm-title" style="margin:0 0 10px;font-family:'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif;font-size:32px;line-height:34px;font-weight:700;letter-spacing:-0.9px;color:#0A0A0A;">Tài khoản<br />{{ROLE_NAME}} đã duyệt</h1>
+
+<p  style="margin:0 0 22px;font-size:14px;line-height:22px;color:#3A3A38;">{{GREETING_TEXT}}</p>
+
+<!-- Ô phí: nền lấy từ biến, chữ {{FEE_COLOR}} -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"  style="background-color:{{FEE_BG}};border:1px solid {{FEE_BORDER}};">
+  <tr>
+    <td style="padding:16px 18px;">
+      <p  style="margin:0 0 8px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.14em;text-transform:uppercase;color:#5A5A58;">Phí đăng ký {{SERVICE_NAME}}</p>
+      <p style="margin:0;font-family:'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif;font-size:22px;line-height:26px;font-weight:700;letter-spacing:-0.5px;color:{{FEE_COLOR}};">{{FEE_STATUS}}</p>
+      <p  style="margin:8px 0 0;font-size:13px;line-height:20px;color:#3A3A38;">{{FEE_NOTE}}</p>
+    </td>
+  </tr>
+</table>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="height:16px;line-height:16px;font-size:0;">&nbsp;</td></tr>
+</table>
+
+<!-- Quyền được cấp: nền forest 4%, viền hairline, số thứ tự mono -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"  style="background-color:#F7F7F5;border:1px solid #D1D1CF;">
+  <tr>
+    <td style="padding:16px 18px;">
+      <p  style="margin:0 0 12px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.14em;text-transform:uppercase;color:#0A0A0A;">Bạn có thể làm gì từ bây giờ</p>
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+        {{#PERMISSIONS}}<tr><td width="18" valign="top"  style="padding:1px 0;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:11px;line-height:20px;color:#5A5A58;">{{INDEX}}</td><td  style="padding:1px 0 1px 6px;font-size:13px;line-height:20px;color:#3A3A38;">{{.}}</td></tr>{{/PERMISSIONS}}
+      </table>
+    </td>
+  </tr>
+</table>
+
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+  <tr><td style="height:20px;line-height:20px;font-size:0;">&nbsp;</td></tr>
+</table>
+
+<!-- Bước tiếp theo + nút -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"  style="background-color:#F7F7F5;border:1px solid #D1D1CF;">
+  <tr>
+    <td style="padding:16px 18px;">
+      <p  style="margin:0 0 8px;font-family:'JetBrains Mono','SFMono-Regular',Consolas,'Liberation Mono',monospace;font-size:10px;line-height:14px;letter-spacing:0.14em;text-transform:uppercase;color:#0A0A0A;">Hoàn tất đăng nhập</p>
+      <p  style="margin:0 0 14px;font-size:13px;line-height:20px;color:#3A3A38;">
+        Lần đăng nhập đầu tiên cần nhập mật khẩu để bảo mật tài khoản.
+      </p>
+      <a href="{{APP_URL}}" target="_blank"  class="sm-btn" style="display:inline-block;background-color:#B33630;color:#FFFFFF;padding:14px 28px;border:1px solid #B33630;border-radius:2px;text-decoration:none;font-family:'Space Grotesk','Segoe UI',Helvetica,Arial,sans-serif;font-size:15px;font-weight:700;letter-spacing:-0.2px;">Mở ứng dụng {{ROLE_NAME}}</a>
+    </td>
+  </tr>
+</table>
+{{/APPROVED}}
