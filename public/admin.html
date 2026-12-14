@@ -3396,6 +3396,7 @@ async function viewCocoChat(idx) {
 }
 
 let _contractHtml = '';
+let _contractType = '', _contractId = '';
 async function viewContract(type, id) {
   document.getElementById('modalTitle').textContent = '📄 Hợp đồng đã ký — bằng chứng';
   const body = document.getElementById('modalBody');
@@ -3410,6 +3411,7 @@ async function viewContract(type, id) {
     const r = await apiFetch('/api/admin/contracts-signed/' + encodeURIComponent(type) + '/' + encodeURIComponent(id));
     if (!r.success) throw new Error(r.message || 'Lỗi tải hợp đồng');
     const d = r.data;
+    _contractType = type; _contractId = id;
     const signedDate = d.signedAt ? fmtDateTime(d.signedAt) : '—';
     const rowsHtml = (d.agreement.sections || []).map(s => `<div style="margin-bottom:16px"><div style="font-weight:700;margin-bottom:6px;text-align:justify">${esc(s.title)}</div>${s.body.map(rr => rr[0] === 'li' ? `<p style="margin:3px 0 3px 18px;text-align:justify;text-indent:-14px">•&nbsp; ${esc(rr[1])}</p>` : `<p style="margin:4px 0;text-align:justify">${esc(rr[1])}</p>`).join('')}</div>`).join('');
     _contractHtml = `<div style="background:#fff;color:#141414;border:1px solid #bbb;padding:44px 52px;line-height:1.75;font-family:'Times New Roman',Georgia,serif;font-size:15px">
@@ -3451,18 +3453,41 @@ async function viewContract(type, id) {
       </div>
       <div style="max-height:62vh;overflow:auto">${_contractHtml}</div>
       <div style="display:flex;gap:10px;margin-top:14px">
-        <button class="modal-save" style="flex:1;background:linear-gradient(135deg,#27ae60,#1e8a4d)" onclick="printContract()">🖨 In hợp đồng làm bằng chứng</button>
+        <button class="modal-save" style="flex:1;background:linear-gradient(135deg,#27ae60,#1e8a4d)" onclick="exportContractPdf(this)">⬇ Xuất file PDF hợp đồng</button>
         <button class="modal-cancel" onclick="closeModal()">Đóng</button>
       </div>`;
   } catch (e) {
     body.innerHTML = `<div style="color:var(--coral);text-align:center;padding:20px">❌ ${esc(e.message)}</div>`;
   }
 }
-function printContract() {
-  const w = window.open('', '_blank');
-  if (!w) return showNotif('❌ Lỗi', 'Trình duyệt chặn cửa sổ mới — hãy cho phép popup', 'coral');
-  w.document.write('<html><head><title>Hợp đồng CRABOR</title><style>@page{margin:18mm}body{font-family:\'Times New Roman\',Georgia,serif;color:#141414;line-height:1.75;margin:0}</style></head><body>' + _contractHtml + '</body></html>');
-  w.document.close(); w.focus(); w.print();
+// Xuất PDF hợp đồng: server sinh file và trả về để tải xuống.
+// Cách cũ (window.open + in) không chạy trong app admin Electron vì app chặn popup.
+async function exportContractPdf(btn) {
+  if (!_contractType || !_contractId) return;
+  const oldHtml = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Đang xuất PDF...'; }
+  try {
+    const headers = {};
+    if (typeof ADMIN_KEY !== 'undefined' && ADMIN_KEY) headers['x-admin-key'] = ADMIN_KEY;
+    const r = await fetch(`${API}/api/admin/contracts-signed/${encodeURIComponent(_contractType)}/${encodeURIComponent(_contractId)}/pdf`, { headers, credentials: 'same-origin' });
+    if (!r.ok) { let m = 'HTTP ' + r.status; try { m = (await r.json()).message || m; } catch (_) {} throw new Error(m); }
+    const blob = await r.blob();
+    const cd = r.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="([^"]+)"/);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = m ? m[1] : 'hop-dong.pdf';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    showNotif('✅ Đã xuất PDF', 'File hợp đồng ' + a.download + ' đã tải xuống', 'green');
+  } catch (e) {
+    showNotif('❌ Lỗi xuất PDF', e.message, 'coral');
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; }
+  }
 }
 
 let customerList = [];

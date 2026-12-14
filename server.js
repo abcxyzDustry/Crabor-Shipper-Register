@@ -12176,23 +12176,21 @@ app.get("/api/admin/coco-chats/:source/:sessionId", adminAuth, async (req, res) 
   } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
 });
 
-// GET /api/admin/contracts-signed/:type/:id — FULL hợp đồng đã ký để làm bằng chứng:
+// Tải + điền sẵn FULL hợp đồng đã ký (dùng chung cho xem JSON và xuất PDF):
 // toàn văn thỏa thuận ĐÚNG như màn hình ký kết trong app (điền từ snapshot
 // contractData lúc ký, thiếu mới rơi xuống dữ liệu hồ sơ hiện tại).
-app.get("/api/admin/contracts-signed/:type/:id", adminAuth, async (req, res) => {
-  try {
-    const { type, id } = req.params;
+async function loadSignedContract(type, id) {
     const Model = getModelByType(type);
-    if (!Model) return res.status(400).json({ success: false, message: 'Type không hợp lệ' });
+    if (!Model) return { err: 400, msg: 'Type không hợp lệ' };
     const doc = await Model.findById(id).lean();
-    if (!doc) return res.status(404).json({ success: false, message: 'Không tìm thấy hồ sơ' });
-    if (!doc.contractSigned) return res.status(404).json({ success: false, message: 'Hồ sơ này chưa ký hợp đồng' });
+    if (!doc) return { err: 404, msg: 'Không tìm thấy hồ sơ' };
+    if (!doc.contractSigned) return { err: 404, msg: 'Hồ sơ này chưa ký hợp đồng' };
 
     const { getDocs } = require('./lib/coco-policy')._internal;
     const agrAll = getDocs().agr || {};
     const isShipper = type === 'shipper';
     const agr = isShipper ? agrAll.shipper : agrAll.partner;
-    if (!agr) return res.status(500).json({ success: false, message: 'Chưa tải được mẫu thỏa thuận' });
+    if (!agr) return { err: 500, msg: 'Chưa tải được mẫu thỏa thuận' };
 
     const snap = (doc.contractData && typeof doc.contractData === 'object') ? doc.contractData : {};
     const fmtBank = (b) => (b && (b.accountNo || b.bankName)) ? `${b.accountNo || ''} · ${b.bankName || ''}`.trim() : '';
@@ -12227,8 +12225,7 @@ app.get("/api/admin/contracts-signed/:type/:id", adminAuth, async (req, res) => 
       sections: (agr.sections || []).map(s => ({ title: fill(s.title), body: fillRows(s.body) })),
     };
 
-    res.json({
-      success: true,
+    return {
       data: {
         type, role: isShipper ? 'shipper' : 'partner',
         registerId: doc.registerId || '', phone: doc.phone || '', email: doc.email || '',
@@ -12236,8 +12233,118 @@ app.get("/api/admin/contracts-signed/:type/:id", adminAuth, async (req, res) => 
         version: doc.contractVersion || '',
         agreement,
       },
-    });
+    };
+}
+
+// GET /api/admin/contracts-signed/:type/:id — FULL hợp đồng đã ký (JSON) để xem trong admin.
+app.get("/api/admin/contracts-signed/:type/:id", adminAuth, async (req, res) => {
+  try {
+    const r = await loadSignedContract(req.params.type, req.params.id);
+    if (r.err) return res.status(r.err).json({ success: false, message: r.msg });
+    res.json({ success: true, data: r.data });
   } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
+});
+
+// Sinh file PDF hợp đồng đã ký (form văn bản chuẩn A4, tải về làm bằng chứng).
+// Dùng pdfkit + font Times New Roman của Windows (hỗ trợ đầy đủ tiếng Việt);
+// máy không có font Windows thì rơi xuống font tích hợp Times-Roman.
+function buildSignedContractPdf(data, res) {
+  const PDFDocument = require('pdfkit');
+  const fs = require('fs');
+  const pathMod = require('path');
+  const fontsDir = pathMod.join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
+  const fontFile = (n) => pathMod.join(fontsDir, n);
+  const doc = new PDFDocument({
+    size: 'A4', margins: { top: 54, bottom: 54, left: 54, right: 54 },
+    info: { Title: String(data.agreement.title || 'Hợp đồng CRABOR'), Author: 'Công ty TNHH Giải pháp Công nghệ CRABOR' },
+  });
+  let F;
+  if (fs.existsSync(fontFile('times.ttf'))) {
+    doc.registerFont('t', fontFile('times.ttf'));
+    doc.registerFont('tb', fontFile('timesbd.ttf'));
+    doc.registerFont('ti', fontFile('timesi.ttf'));
+    if (fs.existsSync(fontFile('segoesc.ttf'))) doc.registerFont('script', fontFile('segoesc.ttf'));
+    F = { r: 't', b: 'tb', i: 'ti', s: fs.existsSync(fontFile('segoesc.ttf')) ? 'script' : 'ti' };
+  } else F = { r: 'Times-Roman', b: 'Times-Bold', i: 'Times-Italic', s: 'Times-Italic' };
+
+  doc.pipe(res);
+  const ml = doc.page.margins.left;
+  const contentW = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  const centerX = doc.page.width / 2;
+  const hline = (y, x1, x2, w, color) => { doc.save().moveTo(x1, y).lineTo(x2, y).lineWidth(w).strokeColor(color).stroke().restore(); };
+  const dSigned = data.signedAt ? new Date(data.signedAt) : null;
+  const signedDateStr = dSigned
+    ? `${String(dSigned.getHours()).padStart(2, '0')}:${String(dSigned.getMinutes()).padStart(2, '0')} ${dSigned.toLocaleDateString('vi-VN')}`
+    : '—';
+
+  // Quốc hiệu
+  doc.font(F.b).fontSize(13).fillColor('#000000')
+    .text('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', { align: 'center' })
+    .text('Độc lập – Tự do – Hạnh phúc', { align: 'center' });
+  hline(doc.y + 5, centerX - 115, centerX + 115, 1.6, '#000000');
+  doc.moveDown(0.9);
+  // Tiêu đề + dòng số/ngày
+  doc.font(F.b).fontSize(16).text(String(data.agreement.title || '').toUpperCase(), { align: 'center' });
+  doc.moveDown(0.25);
+  doc.font(F.r).fontSize(11.5);
+  for (const h of (data.agreement.head || [])) {
+    const txt = Array.isArray(h) ? (h[1] ?? h[0] ?? '') : h;
+    if (String(txt).trim()) doc.text(String(txt), { align: 'center' });
+  }
+  doc.moveDown(0.5);
+  hline(doc.y + 2, ml, ml + contentW, 0.8, '#000000');
+  doc.moveDown(0.9);
+  // Các điều khoản
+  for (const s of (data.agreement.sections || [])) {
+    doc.font(F.b).fontSize(12.5).fillColor('#000000').text(String(s.title || ''), { align: 'justify' });
+    doc.moveDown(0.15);
+    doc.font(F.r).fontSize(12);
+    for (const rr of (s.body || [])) {
+      const kind = Array.isArray(rr) ? rr[0] : '';
+      const txt = Array.isArray(rr) ? (rr[1] ?? rr[0] ?? '') : rr;
+      if (!String(txt).trim()) continue;
+      if (kind === 'li') doc.text('•  ' + txt, { align: 'justify', indent: 16, lineGap: 2 });
+      else doc.text(String(txt), { align: 'justify', lineGap: 2 });
+    }
+    doc.moveDown(0.65);
+  }
+  // Chữ ký hai bên — giữ chung một trang, tránh bị cắt ngang
+  if (doc.y > doc.page.height - doc.page.margins.bottom - 250) doc.addPage();
+  doc.moveDown(0.4);
+  const colW = (contentW - 28) / 2;
+  const xA = ml, xB = ml + colW + 28;
+  const headY = doc.y;
+  doc.font(F.b).fontSize(12).fillColor('#000000')
+    .text('ĐẠI DIỆN BÊN A (CRABOR)', xA, headY, { width: colW, align: 'center' })
+    .text(`BÊN B (${data.role === 'shipper' ? 'ĐỐI TÁC GIAO HÀNG' : 'ĐỐI TÁC'})`, xB, headY, { width: colW, align: 'center' });
+  const ruleY = headY + 104;
+  hline(ruleY, xA, xA + colW, 0.9, '#000000');
+  hline(ruleY, xB, xB + colW, 0.9, '#000000');
+  if (data.signerName) doc.font(F.s).fontSize(20).fillColor('#1a3a8f').text(data.signerName, xB, ruleY - 34, { width: colW, align: 'center' });
+  doc.font(F.b).fontSize(12.5).fillColor('#000000').text('Kiều Thanh Hải', xA, ruleY + 10, { width: colW, align: 'center' });
+  doc.font(F.b).fontSize(12.5).text(data.signerName || '—', xB, ruleY + 10, { width: colW, align: 'center' });
+  doc.font(F.r).fontSize(11).fillColor('#000000').text('Giám đốc', xA, ruleY + 32, { width: colW, align: 'center' });
+  doc.font(F.r).fontSize(10.5).fillColor('#333333').text(`Đã ký điện tử ngày ${signedDateStr} · Phiên bản ${data.version || ''}`, xB, ruleY + 32, { width: colW, align: 'center' });
+  doc.font(F.r).fontSize(10).fillColor('#555555').text('Công ty TNHH Giải pháp Công nghệ CRABOR', xA, ruleY + 56, { width: colW, align: 'center' });
+  // Dòng chứng thực cuối trang
+  const footY = ruleY + 88;
+  hline(footY, ml, ml + contentW, 0.6, '#bbbbbb');
+  doc.font(F.r).fontSize(9).fillColor('#666666')
+    .text(`Văn bản điện tử được lập từ hồ sơ ký kết trên ứng dụng CRABOR · Mã hồ sơ: ${data.registerId || '—'} · Người ký: ${data.signerName || '—'} · Ngày ký: ${signedDateStr}`,
+      ml, footY + 8, { width: contentW, align: 'center' });
+  doc.end();
+}
+
+// GET /api/admin/contracts-signed/:type/:id/pdf — Xuất file PDF hợp đồng đã ký.
+app.get("/api/admin/contracts-signed/:type/:id/pdf", adminAuth, async (req, res) => {
+  try {
+    const r = await loadSignedContract(req.params.type, req.params.id);
+    if (r.err) return res.status(r.err).json({ success: false, message: r.msg });
+    const safeId = String(r.data.registerId || 'hop-dong').replace(/[^\w-]+/g, '') || 'hop-dong';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="HopDong-${safeId}.pdf"`);
+    buildSignedContractPdf(r.data, res);
+  } catch(err) { if (!res.headersSent) res.status(500).json({ success: false, message: publicError(err) }); }
 });
 
 // POST /api/contract/sign — Ký kết Thỏa thuận hợp đồng hợp tác (shipper / partner).
