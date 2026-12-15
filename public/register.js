@@ -70,8 +70,8 @@ const MODULES = {
         </div>
       </div>`,
     step5Content: `
-      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p1","cccdFront"]'><div class="upload-icon"></div><p>CCCD <strong>mặt trước</strong></p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng tải ảnh CCCD mặt trước</div></div>
-      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p2","cccdBack"]'><div class="upload-icon"></div><p>CCCD <strong>mặt sau</strong></p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng tải ảnh CCCD mặt sau</div></div>
+      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" capture="environment" data-cccd="cccdFront" data-prev="p1"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt trước</strong> bằng camera</p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng chụp ảnh CCCD mặt trước</div></div>
+      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" capture="environment" data-cccd="cccdBack" data-prev="p2"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt sau</strong> bằng camera</p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng chụp ảnh CCCD mặt sau</div></div>
       <div class="field"><label>Ảnh mặt tiền tiệm <span class="req">*</span></label><div class="upload-zone" id="z3"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p3","shopFront"]'><div class="upload-icon"></div><p>Ảnh <strong>mặt tiền tiệm</strong> rõ bảng hiệu</p><img class="preview-img" id="p3"></div><div class="err-msg" id="shopFrontErr">Vui lòng tải ảnh mặt tiền tiệm</div></div>
       <div class="field"><label>Ảnh bên trong tiệm <span class="req">*</span></label><div class="upload-zone" id="z4"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p4","shopInside"]'><div class="upload-icon"></div><p>Ảnh <strong>bên trong tiệm</strong> / máy giặt</p><img class="preview-img" id="p4"></div><div class="err-msg" id="shopInsideErr">Vui lòng tải ảnh bên trong tiệm</div></div>`
   },
@@ -143,8 +143,8 @@ const MODULES = {
         </div>
       </div>`,
     step5Content: `
-      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p1","cccdFront"]'><div class="upload-icon"></div><p>CCCD <strong>mặt trước</strong></p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng tải ảnh CCCD mặt trước</div></div>
-      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p2","cccdBack"]'><div class="upload-icon"></div><p>CCCD <strong>mặt sau</strong></p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng tải ảnh CCCD mặt sau</div></div>
+      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" capture="environment" data-cccd="cccdFront" data-prev="p1"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt trước</strong> bằng camera</p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng chụp ảnh CCCD mặt trước</div></div>
+      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" capture="environment" data-cccd="cccdBack" data-prev="p2"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt sau</strong> bằng camera</p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng chụp ảnh CCCD mặt sau</div></div>
       <div class="field"><label>Ảnh selfie <span class="req">*</span></label><div class="upload-zone" id="z3"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p3","selfie"]'><div class="upload-icon"></div><p><strong>Selfie</strong> rõ nét, không đeo kính/mũ</p><img class="preview-img" id="p3"></div><div class="err-msg" id="selfieErr">Vui lòng tải ảnh selfie</div></div>
       <div class="info-box info-gv" style="margin-top:4px;"><div>Ảnh chỉ dùng xác minh danh tính và hiển thị cho khách khi nhận ca. CRABOR cam kết bảo mật.</div></div>`
   },
@@ -203,8 +203,8 @@ const MODULES = {
       </div>
       <div class="field"><label>Mô tả sản phẩm</label><textarea id="bizDesc" placeholder="Ví dụ: Chuyên mỹ phẩm nội địa Trung..."></textarea></div>`,
     step5Content: `
-      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p1","cccdFront"]'><div class="upload-icon"></div><p>CCCD <strong>mặt trước</strong></p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng tải CCCD mặt trước</div></div>
-      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p2","cccdBack"]'><div class="upload-icon"></div><p>CCCD <strong>mặt sau</strong></p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng tải CCCD mặt sau</div></div>
+      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" capture="environment" data-cccd="cccdFront" data-prev="p1"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt trước</strong> bằng camera</p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng chụp CCCD mặt trước</div></div>
+      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" capture="environment" data-cccd="cccdBack" data-prev="p2"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt sau</strong> bằng camera</p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng chụp CCCD mặt sau</div></div>
       <div class="field"><label>Ảnh sản phẩm mẫu <span class="req">*</span></label><div class="upload-zone" id="z3"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p3","productSample"]'><div class="upload-icon"></div><p>Ảnh <strong>sản phẩm mẫu</strong> có nhãn hiệu rõ</p><img class="preview-img" id="p3"></div><div class="err-msg" id="productSampleErr">Vui lòng tải ảnh sản phẩm mẫu</div></div>
       <div class="field"><label>Giấy tờ nhập hàng <span class="req">*</span></label><div class="upload-zone" id="z4"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p4","importDoc"]'><div class="upload-icon"></div><p>Ảnh hóa đơn hoặc <strong>giấy tờ nguồn gốc</strong> (chỉ nhận ảnh JPG/PNG/WebP)</p><img class="preview-img" id="p4"></div><div class="err-msg" id="importDocErr">Vui lòng tải giấy tờ nhập hàng</div></div>
       <div class="info-box info-cs" style="margin-top:4px;"><div>CRABOR sẽ yêu cầu gửi sản phẩm mẫu để kiểm định trước khi duyệt. Chỉ hàng chính hãng mới được duyệt.</div></div>`
@@ -244,8 +244,8 @@ const MODULES = {
     step4Title: 'Tải lên giấy tờ',
     step4Sub: 'Ảnh chụp rõ nét, không bị mờ. Chấp nhận JPG, PNG (tối đa 5MB)',
     step4Content: `
-      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p1","cccdFront"]'><div class="upload-icon"></div><p>CCCD <strong>mặt trước</strong></p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng tải CCCD mặt trước</div></div>
-      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p2","cccdBack"]'><div class="upload-icon"></div><p>CCCD <strong>mặt sau</strong></p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng tải CCCD mặt sau</div></div>
+      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" capture="environment" data-cccd="cccdFront" data-prev="p1"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt trước</strong> bằng camera</p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng chụp CCCD mặt trước</div></div>
+      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" capture="environment" data-cccd="cccdBack" data-prev="p2"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt sau</strong> bằng camera</p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng chụp CCCD mặt sau</div></div>
       <div class="field"><label>Ảnh selfie <span class="req">*</span></label><div class="upload-zone" id="z3"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p3","selfie"]'><div class="upload-icon"></div><p><strong>Selfie</strong> rõ nét, không đeo kính/mũ</p><img class="preview-img" id="p3"></div><div class="err-msg" id="selfieErr">Vui lòng tải ảnh selfie</div></div>
       <div class="field"><label>Ảnh phương tiện (biển số rõ) <span class="req">*</span></label><div class="upload-zone" id="z4"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p4","vehicleImg"]'><div class="upload-icon"></div><p>Ảnh <strong>phương tiện</strong> rõ biển số</p><img class="preview-img" id="p4"></div><div class="err-msg" id="vehicleImgErr">Vui lòng tải ảnh phương tiện</div></div>`,
     step5Content: ''
@@ -310,8 +310,8 @@ const MODULES = {
         </div>
       </div>`,
     step5Content: `
-      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p1","cccdFront"]'><div class="upload-icon"></div><p>CCCD <strong>mặt trước</strong></p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng tải ảnh CCCD</div></div>
-      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p2","cccdBack"]'><div class="upload-icon"></div><p>CCCD <strong>mặt sau</strong></p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng tải ảnh CCCD</div></div>
+      <div class="field"><label>CCCD mặt trước <span class="req">*</span></label><div class="upload-zone" id="z1"><input type="file" accept="image/*" capture="environment" data-cccd="cccdFront" data-prev="p1"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt trước</strong> bằng camera</p><img class="preview-img" id="p1"></div><div class="err-msg" id="cccdFrontErr">Vui lòng chụp ảnh CCCD</div></div>
+      <div class="field"><label>CCCD mặt sau <span class="req">*</span></label><div class="upload-zone" id="z2"><input type="file" accept="image/*" capture="environment" data-cccd="cccdBack" data-prev="p2"><div class="upload-icon"></div><p>Chụp <strong>CCCD mặt sau</strong> bằng camera</p><img class="preview-img" id="p2"></div><div class="err-msg" id="cccdBackErr">Vui lòng chụp ảnh CCCD</div></div>
       <div class="field"><label>Ảnh mặt tiền quán <span class="req">*</span></label><div class="upload-zone" id="z3"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p3","shopFront"]'><div class="upload-icon"></div><p>Ảnh <strong>mặt tiền quán</strong> rõ bảng hiệu</p><img class="preview-img" id="p3"></div><div class="err-msg" id="shopFrontErr">Vui lòng tải ảnh mặt tiền</div></div>
       <div class="field"><label>Ảnh thực đơn / bên trong quán <span class="req">*</span></label><div class="upload-zone" id="z4"><input type="file" accept="image/*" data-act="callOnChange" data-fn="prevFile" data-args='["@this","p4","shopInside"]'><div class="upload-icon"></div><p>Ảnh <strong>thực đơn hoặc không gian</strong> quán</p><img class="preview-img" id="p4"></div><div class="err-msg" id="shopInsideErr">Vui lòng tải ảnh thực đơn</div></div>`
   },
@@ -876,6 +876,85 @@ function prevFile(input, prevId, key) {
     if(zone){ zone.style.opacity='1'; zone.style.outline='2px solid #b82621'; }
   });
 }
+
+// ── Chụp CCCD bằng camera trực tiếp ──────────────────────────────────────────
+// Riêng CCCD (2 mặt) CHỈ cho chụp bằng camera, không cho tải ảnh có sẵn từ tệp
+// vì ảnh tệp có thể làm giả. Bấm vào ô CCCD là mở camera chụp — hộp chọn tệp
+// không bao giờ hiện. Các file khác (selfie, phương tiện...) giữ nguyên tải tệp.
+let _cccdStream = null;
+let _cccdTarget = null; // {key, prevId}
+function _ensureCccdModal() {
+  let m = document.getElementById('cccdCamModal');
+  if (m) return m;
+  m = document.createElement('div');
+  m.id = 'cccdCamModal';
+  m.innerHTML =
+    '<div style="position:fixed;inset:0;background:rgba(0,0,0,.9);z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px">' +
+      '<div id="cccdCamTitle" style="color:#fff;font-weight:900;font-size:17px;margin-bottom:12px;text-align:center"></div>' +
+      '<video id="cccdCamVideo" autoplay playsinline muted style="width:100%;max-width:560px;max-height:60vh;border-radius:12px;background:#111"></video>' +
+      '<button type="button" id="cccdCamShot" style="margin-top:18px;background:#b82621;color:#fff;border:0;border-radius:12px;padding:14px 34px;font-size:16px;font-weight:900;cursor:pointer">📸 Chụp ảnh</button>' +
+      '<button type="button" id="cccdCamCancel" style="margin-top:10px;background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6);border-radius:12px;padding:11px 26px;font-size:14px;font-weight:700;cursor:pointer">Huỷ — đóng camera</button>' +
+      '<p style="color:rgba(255,255,255,.75);font-size:12.5px;margin-top:12px;text-align:center;max-width:480px">Đưa CCCD vào khung hình, giữ máy yên và đủ sáng. Ảnh phải chụp trực tiếp bằng camera.</p>' +
+    '</div>';
+  document.body.appendChild(m);
+  m.querySelector('#cccdCamShot').addEventListener('click', captureCccdPhoto);
+  m.querySelector('#cccdCamCancel').addEventListener('click', closeCccdCamera);
+  m.style.display = 'none';
+  return m;
+}
+function _stopCccdStream() {
+  if (_cccdStream) { _cccdStream.getTracks().forEach(function (t) { t.stop(); }); _cccdStream = null; }
+}
+async function openCccdCamera(key, prevId) {
+  _cccdTarget = { key: key, prevId: prevId };
+  const modal = _ensureCccdModal();
+  modal.style.display = 'block';
+  document.body.style.overflow = 'hidden';
+  document.getElementById('cccdCamTitle').textContent = 'Chụp ' + (key === 'cccdBack' ? 'CCCD mặt sau' : 'CCCD mặt trước');
+  const video = document.getElementById('cccdCamVideo');
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no-camera-api');
+    _cccdStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1600 } }, audio: false });
+    video.srcObject = _cccdStream;
+    await video.play().catch(function () {});
+  } catch (e) {
+    closeCccdCamera();
+    alert('Không mở được camera. Để chụp CCCD, vui lòng dùng thiết bị có camera, cho phép trình duyệt dùng camera và mở trang qua https://crabor.asia');
+  }
+}
+function closeCccdCamera() {
+  _stopCccdStream();
+  const m = document.getElementById('cccdCamModal');
+  if (m) m.style.display = 'none';
+  document.body.style.overflow = '';
+}
+function captureCccdPhoto() {
+  const video = document.getElementById('cccdCamVideo');
+  if (!video || !video.videoWidth || !_cccdTarget) return;
+  const scale = Math.min(1, 1024 / video.videoWidth);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  const b64 = canvas.toDataURL('image/jpeg', 0.85);
+  const key = _cccdTarget.key;
+  const img = document.getElementById(_cccdTarget.prevId);
+  if (img) { img.src = b64; img.style.display = 'block'; }
+  state.files[key] = b64;
+  uploads[key] = true;
+  const zone = img ? img.closest('.upload-zone') : null;
+  if (zone) zone.style.outline = '2px solid #b82621';
+  closeCccdCamera();
+}
+// Chặn mở hộp chọn tệp ở các ô CCCD (capture phase, trước mọi handler khác):
+// bấm vào ô là mở camera chụp trực tiếp, hộp chọn tệp không bao giờ hiện.
+document.addEventListener('click', function (e) {
+  const t = e.target.closest ? e.target.closest('[data-cccd]') : null;
+  if (!t) return;
+  e.preventDefault();
+  e.stopPropagation();
+  openCccdCamera(t.getAttribute('data-cccd'), t.getAttribute('data-prev'));
+}, true);
 
 function validateStep5() {
   let ok=true;
