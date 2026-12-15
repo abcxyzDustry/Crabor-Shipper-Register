@@ -4452,14 +4452,14 @@ app.post("/api/upload-doc", async (req, res) => {
     if (!type || !registerId || !field || !data)
       return res.status(400).json({ success: false, message: "Thiếu thông tin" });
 
-    // Định dạng registerId: CRB-XX-<12 ký tự>. Tiền tố có cả loại 1 chữ
+    // Định dạng registerId: CRB-XX-<6 ký tự> (bản cũ đòi 12 nên chặn cả mã thật). Tiền tố có cả loại 1 chữ
     // (CRB-S) và loại 2 chữ (CRB-GL, CRB-GV, CRB-CS, CRB-FP, CRB-RX).
     // Bản đầu tôi viết `[A-Z]{2}` nên chặn nhầm cả mã shipper hợp lệ.
     // Endpoint này KHÔNG yêu cầu đăng nhập (người đăng ký chưa có tài khoản),
     // nên registerId là capability duy nhất. Chặn định dạng sai giúp kẻ dò
     // không tốn công gửi mọi chuỗi ngẫu nhiên, và chặn lấp khoảng trống nếu
     // sau này ai đó đổi cách sinh mã.
-    if (!/^CRB-[A-Z]{1,2}-[A-HJ-NP-Z2-9]{12}$/.test(String(registerId).toUpperCase()))
+    if (!/^CRB-[A-Z]{1,2}-[A-Z0-9]{6,12}$/i.test(String(registerId)))
       return res.status(400).json({ success: false, message: "Mã hồ sơ không hợp lệ" });
 
     const allowedFields = ['cccdFront','cccdBack','selfie','shopFront','shopInside','vehicleImg','productSample','importDoc','licenseImg','driverLicense','vehicleReg'];
@@ -4473,17 +4473,30 @@ app.post("/api/upload-doc", async (req, res) => {
     if (Buffer.byteLength(data, 'utf8') > 1.5 * 1024 * 1024)
       return res.status(413).json({ success: false, message: "Ảnh quá lớn (tối đa 1.5MB), vui lòng nén lại" });
 
+    const Model = getModelByType(type);
+    if (!Model) return res.status(400).json({ success: false, message: "Loại không hợp lệ" });
+    const doc0 = await Model.findOne({ registerId });
+    if (!doc0) return res.status(404).json({ success: false, message: "Không tìm thấy hồ sơ" });
+
+    // Xác thực quyền ghi giấy tờ: chỉ admin, hoặc người vừa xác minh OTP đúng
+    // SĐT của hồ sơ này trong luồng đăng ký (preAuthToken scope=signup). Trước
+    // đây registerId là capability duy nhất — biết SĐT nạn nhân (lookup được
+    // registerId) là ghi đè được CCCD trong hồ sơ chưa duyệt bằng giấy giả.
+    if (!isAdminRequest(req)) {
+      const tokRole = type === 'shipper' ? 'shipper' : 'partner';
+      const auth = peekPreAuthToken(req.body.preAuthToken, { role: tokRole, scope: 'signup', phone: doc0.phone });
+      if (!auth.ok) return res.status(401).json({ success: false, message: "Cần xác thực mã OTP của hồ sơ này trước khi tải giấy tờ" });
+    }
+    // Hồ sơ đã duyệt/đang hoạt động: giấy tờ đã khoá qua đường công khai này
+    if (doc0.status === 'approved' || doc0.status === 'active')
+      return res.status(403).json({ success: false, message: "Hồ sơ đã được duyệt — giấy tờ không sửa được qua form đăng ký" });
+
     const uploaded = await uploadImageToCloudinary(data, "docs");
 
     // Lưu vào MongoDB (URL Cloudinary — hoặc base64 nếu chưa cấu hình)
-    const Model = getModelByType(type);
-    if (!Model) return res.status(400).json({ success: false, message: "Loại không hợp lệ" });
-
     const update = {};
     update["documents." + field] = uploaded;
-
-    const doc = await Model.findOneAndUpdate({ registerId }, { $set: update }, { new: true });
-    if (!doc) return res.status(404).json({ success: false, message: "Không tìm thấy hồ sơ" });
+    await Model.updateOne({ _id: doc0._id }, { $set: update });
 
     res.json({ success: true, url: uploaded });
   } catch(err) {
@@ -4530,20 +4543,21 @@ const { q } = req.query;
     for (const { model, module } of models) {
       const doc = await model.findOne(filter).select("registerId phone fullName status feeStatus fee plan registeredAt createdAt");
       if (doc) {
-        return res.json({
-          success: true,
-          data: {
-            registerId: doc.registerId,
-            phone: doc.phone,
-            fullName: doc.fullName,
-            status: doc.status,
-            feeStatus: doc.feeStatus || null,
-            fee: doc.fee || null,
-            plan: doc.plan || null,
-            module,
-            registeredAt: doc.registeredAt || doc.createdAt,
-          }
-        });
+        // Tra theo SĐT: không trả họ tên (chống liệt kê hồ sơ qua danh sách số
+        // điện thoại). Tra theo mã hồ sơ: người tra tự biết mã nên kèm họ tên
+        // để hiển thị như cũ.
+        const data = {
+          registerId: doc.registerId,
+          phone: doc.phone,
+          status: doc.status,
+          feeStatus: doc.feeStatus || null,
+          fee: doc.fee || null,
+          plan: doc.plan || null,
+          module,
+          registeredAt: doc.registeredAt || doc.createdAt,
+        };
+        if (!isPhone) data.fullName = doc.fullName;
+        return res.json({ success: true, data });
       }
     }
     res.json({ success: false, message: "Không tìm thấy hồ sơ" });
@@ -5287,7 +5301,7 @@ app.get("/api/vouchers/public", async (req, res) => {
       active: true,
       expiresAt: { $gt: now },
       source: { $ne: 'loyalty' },
-    }).sort({ createdAt: -1 }).limit(50).select("-__v");
+    }).sort({ createdAt: -1 }).limit(50).select("-__v -password -transactionPassword -resetToken -resetExpiry");
     res.json({ success: true, vouchers: vs });
   } catch(err) { res.status(500).json({ success: false, message: publicError(err) }); }
 });
@@ -5305,7 +5319,7 @@ app.get("/api/vouchers/my", async (req, res) => {
         { source: { $ne: 'loyalty' } },
         ...(uid ? [{ source: 'loyalty', ownerId: uid }] : []),
       ],
-    }).sort({ createdAt: -1 }).limit(50).select("-__v");
+    }).sort({ createdAt: -1 }).limit(50).select("-__v -password -transactionPassword -resetToken -resetExpiry");
     res.json({ success: true, vouchers: vs });
   } catch(err) { res.status(500).json({ success: false, message: publicError(err) }); }
 });
@@ -6008,6 +6022,14 @@ app.post("/api/support/order", async (req, res) => {
     if (!text) return res.status(400).json({ success:false, message:"Thiếu nội dung hỗ trợ" });
     const categoryLabel = String(category || 'chung');
 
+    // Bắt buộc khách đăng nhập: trước đây endpoint không auth, không kiểm chủ
+    // đơn — ai cũng gửi được khiếu nại giả mạo để hệ thống tự cảnh cáo
+    // shipper/partner thật và đốt quota AI phân tích.
+    await loadSessionFromHeader(req, res);
+    if (!req.session?.userId) return res.status(401).json({ success:false, message:"Chưa đăng nhập" });
+    if (!rateLimit('supord:' + String(req.session.userId), 10))
+      return res.status(429).json({ success:false, message:"Gửi hỗ trợ quá nhiều lần. Vui lòng thử lại sau ít phút." });
+
     // 1) Tra đơn (nếu khách chọn đơn) — food/ride + giặt là + dọn nhà
     let orderRef = null;
     if (orderId) {
@@ -6026,6 +6048,10 @@ app.post("/api/support/order", async (req, res) => {
       }
     }
     const resolvedOrderId = orderRef?.orderId || String(orderId || "");
+    // Đơn đã tra được phải đúng chủ sở hữu mới được tạo ticket/cảnh cáo liên quan
+    if (orderRef && String(orderRef.customerId || orderRef.userId || '') !== String(req.session.userId)) {
+      return res.status(403).json({ success:false, message:"Đơn hàng không thuộc về tài khoản của bạn" });
+    }
 
     // 1b) Giới hạn: chỉ hỗ trợ đơn trong 7 ngày + tối đa 2 lượt/đơn
     if (orderRef?.createdAt) {
@@ -6115,7 +6141,9 @@ app.post("/api/support/order", async (req, res) => {
       if (orderRef?.partnerId) {
         try { partnerTarget = await findPartnerAny(String(orderRef.partnerId)); } catch (_) {}
       }
-      if (!partnerTarget && partnerCode) partnerTarget = await findPartnerAny(partnerCode);
+      // Có đơn đã xác minh chủ sở hữu thì đối tượng bị cảnh cáo CHỈ lấy từ đơn;
+      // mã do client gửi chỉ dùng khi không gắn đơn nào (khiếu nại chung).
+      if (!partnerTarget && partnerCode && !orderRef) partnerTarget = await findPartnerAny(partnerCode);
       if (partnerTarget) {
         await notifyUser("partner", partnerTarget._id, {
           type: "warning",
@@ -6134,7 +6162,7 @@ app.post("/api/support/order", async (req, res) => {
     if (complaintShipper) {
       let shipperTarget = null;
       if (orderRef?.shipperId) shipperTarget = await Shipper.findById(orderRef.shipperId).lean();
-      if (!shipperTarget && shipperCode) {
+      if (!shipperTarget && shipperCode && !orderRef) {
         const c = new RegExp(`^${escRe(cleanCode(shipperCode))}$`, 'i');
         shipperTarget = await Shipper.findOne({ $or: [{ registerId: c }, { phone: cleanCode(shipperCode) }] }).lean();
       }
@@ -7092,6 +7120,19 @@ async function destroyAllSessionsForUser(userId, phone) {
     if (phone) or.push({ 'session.userPhone': String(phone) });
     await mongoose.connection.db.collection('sessions').deleteMany({ $or: or });
   } catch (_) { /* không có collection session thì bỏ qua */ }
+}
+
+// Bóc field nhạy cảm khỏi object trả về client (mọi endpoint /me, auth/me,
+// ban/trustscore...): password hash, mật khẩu giao dịch, reset token tuyệt
+// đối không được ra khỏi server trong body response.
+function stripSecrets(obj) {
+  if (!obj || typeof obj !== 'object') return obj;
+  const o = obj.toObject ? obj.toObject() : obj;
+  delete o.password;
+  delete o.transactionPassword;
+  delete o.resetToken;
+  delete o.resetExpiry;
+  return o;
 }
 
 // Hash bcrypt dùng để cân bằng thời gian phản hồi khi tài khoản không tồn tại
@@ -12101,37 +12142,12 @@ app.get("/api/shipper/me", async (req, res) => {
     console.log('[GetMe] Session ID:', req.session?.id);
     console.log('[GetMe] ShipperId:', req.session?.shipperId);
 
+    // Chỉ chấp nhận sid ĐÃ KÝ qua loadSessionFromHeader (đường cũ nhận sid thô
+    // không chữ ký là đường vòng duy nhất còn sót — ai có raw sid từ log/backup
+    // là chiếm được phiên và nhận lại full hồ sơ kể cả hash mật khẩu).
+    await loadSessionFromHeader(req, res);
     let shipperId = req.session?.shipperId;
     let userPhone = req.session?.userPhone;
-
-    // FALLBACK: nếu session empty → thử load từ MongoDB sessions collection
-    // dùng X-Session-ID header (session ID thuần, không cần signature)
-    if (!shipperId && !userPhone) {
-      const xSid = req.headers['x-session-id'];
-      if (xSid && xSid.length > 10) {
-        try {
-          const sessionDoc = await mongoose.connection.db
-            .collection('sessions')
-            .findOne({ _id: xSid });
-          if (sessionDoc && sessionDoc.session) {
-            const sess = typeof sessionDoc.session === 'string'
-              ? JSON.parse(sessionDoc.session) : sessionDoc.session;
-            shipperId = sess.shipperId;
-            userPhone = sess.userPhone;
-            // Re-populate req.session cho các middleware sau
-            if (shipperId) {
-              req.session.shipperId = shipperId;
-              req.session.userPhone = userPhone;
-              req.session.role = sess.role || 'shipper';
-              pruneSessionRoles(req, 'shipper');
-              console.log('[GetMe] Session loaded from MongoDB via X-Session-ID:', xSid.substring(0,8));
-            }
-          }
-        } catch(e) {
-          console.error('[GetMe] MongoDB session fallback error:', e.message);
-        }
-      }
-    }
 
     let shipper = null;
     if (shipperId) {
@@ -12147,8 +12163,8 @@ app.get("/api/shipper/me", async (req, res) => {
       return res.status(401).json({ success: false, message: "Chưa đăng nhập", notRegistered: true });
     }
 
-    // Clean: bỏ giá trị "pending_upload" hoặc base64 trong documents/avatar
-    const shipperObj = shipper.toObject ? shipper.toObject() : shipper;
+    // Clean: bỏ giá trị "pending_upload" hoặc base64 trong documents/avatar + lược field nhạy cảm
+    const shipperObj = stripSecrets(shipper);
     if (shipperObj.documents) {
       Object.keys(shipperObj.documents).forEach(k => {
         const v = shipperObj.documents[k];
@@ -12856,7 +12872,7 @@ app.get("/api/partner/me", async (req, res) => {
     for (const { model, module, name, p } of models) {
       const found = p || await model.findOne({ phone });
       if (found) {
-        const pObj = found.toObject ? found.toObject() : found;
+        const pObj = stripSecrets(found);
         if (pObj.documents) {
           Object.keys(pObj.documents).forEach(k => {
             const v = pObj.documents[k];
@@ -13494,22 +13510,22 @@ app.get("/api/auth/me", async (req, res) => {
   try { await loadSessionFromHeader(req, res); } catch(_) {}
   if (req.session.role === "shipper" && req.session.shipperId) {
     const shipper = await Shipper.findById(req.session.shipperId);
-    return res.json({ success: true, role: "shipper", shipper });
+    return res.json({ success: true, role: "shipper", shipper: stripSecrets(shipper) });
   }
   if (req.session.role === "partner" && req.session.partnerId) {
     // FIX: tài khoản nhiều module — ưu tiên FoodPartner theo phone
     const foodPartner = await getSessionFoodPartner(req);
     if (foodPartner) {
-      return res.json({ success: true, role: "partner", partner: foodPartner, module: "food_partner" });
+      return res.json({ success: true, role: "partner", partner: stripSecrets(foodPartner), module: "food_partner" });
     }
     const model = getPartnerModel(req.session.partnerModule);
     if (model) {
       const partner = await model.findById(req.session.partnerId);
-      return res.json({ success: true, role: "partner", partner, module: req.session.partnerModule });
+      return res.json({ success: true, role: "partner", partner: stripSecrets(partner), module: req.session.partnerModule });
     }
   }
   if (!req.session.userId) return res.status(401).json({ success: false });
-  const user = await User.findById(req.session.userId).select("-__v");
+  const user = await User.findById(req.session.userId).select("-__v -password -transactionPassword -resetToken -resetExpiry");
   if (!user) return res.status(401).json({ success: false });
   res.json({ success: true, user });
 });
@@ -13520,7 +13536,7 @@ app.get("/api/auth/me", async (req, res) => {
 app.get("/api/users/profile", async (req, res) => {
   try { await loadSessionFromHeader(req, res); } catch(_) {}
   if (!req.session.userId) return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
-  const user = await User.findById(req.session.userId).select("-__v");
+  const user = await User.findById(req.session.userId).select("-__v -password -transactionPassword -resetToken -resetExpiry");
   res.json({ success: true, data: user });
 });
 
@@ -13531,9 +13547,9 @@ app.patch("/api/users/profile", async (req, res) => {
   const user = await User.findByIdAndUpdate(
     req.session.userId,
     { fullName, email, address, district, fcmToken },
-    { new: true, select: "-__v" }
+    { new: true }
   );
-  res.json({ success: true, data: user });
+  res.json({ success: true, data: stripSecrets(user) });
 });
 
 // GET /api/users/:id/orders — lịch sử đơn
@@ -13545,7 +13561,7 @@ app.get("/api/users/:id/orders", async (req, res) => {
     if (!isAdmin && String(req.params.id) !== String(req.session?.userId))
       return res.status(403).json({ success: false, message: "Không có quyền xem đơn của người khác" });
     const orders = await Order.find({ customerId: req.params.id })
-      .sort({ createdAt: -1 }).limit(50).select("-__v").lean();
+      .sort({ createdAt: -1 }).limit(50).select("-__v -password -transactionPassword -resetToken -resetExpiry").lean();
     // FIX: Enrich discount fields để frontend hiển thị đúng giá sau voucher
     const enriched = orders.map(o => ({
       ...o,
@@ -22106,7 +22122,7 @@ app.get("/api/admin/customers", adminAuth, async (req, res) => {
     ];
     const total = await User.countDocuments(filter);
     const users = await User.find(filter)
-      .select("-__v")
+      .select("-__v -password -transactionPassword -resetToken -resetExpiry")
       .sort({ createdAt: -1 })
       .skip((page-1)*limit).limit(Number(limit));
     res.json({ success: true, customers: users, total });
@@ -22127,7 +22143,7 @@ app.patch("/api/admin/customers/:id/status", adminAuth, async (req, res) => {
     if (!user) return res.status(404).json({ success: false, message: "Không tìm thấy user" });
     // Ban tài khoản: hủy mọi phiên đang sống của user này ngay lập tức
     if (user.status === 'banned') await destroyAllSessionsForUser(user._id, user.phone);
-    res.json({ success: true, user });
+    res.json({ success: true, user: stripSecrets(user) });
   } catch (err) {
     console.error('[ERR cleaning]', err.message);
     res.status(500).json({ success: false, message: 'Loi server noi bo' });
@@ -22143,7 +22159,7 @@ app.patch("/api/admin/customers/:id/trustscore", adminAuth, async (req, res) => 
     const score = Math.max(0, Math.min(100, Math.round(raw)));
     const user = await User.findByIdAndUpdate(req.params.id, { trustScore: score }, { new: true });
     if (!user) return res.status(404).json({ success: false, message: "Không tìm thấy user" });
-    res.json({ success: true, trustScore: user.trustScore, user });
+    res.json({ success: true, trustScore: user.trustScore, user: stripSecrets(user) });
   } catch (err) {
     console.error('[ERR cleaning]', err.message);
     res.status(500).json({ success: false, message: 'Loi server noi bo' });
