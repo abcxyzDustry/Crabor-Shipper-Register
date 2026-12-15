@@ -3799,7 +3799,7 @@ async function loadSupportTickets() {
     const typeLabel = {order_issue:'📦 Đơn hàng',payment:'💳 Thanh toán',complaint:'😤 Khiếu nại',sos:'🚨 SOS',other:'📋 Khác'};
     const priColor  = {low:'#aaa',medium:'#F0B429',high:'#E8504A',urgent:'#e74c3c'};
     _supportTickets = r.data;
-    tbody.innerHTML = r.data.map(t=>`<tr><td>${typeLabel[t.type]||t.type}</td><td style="font-size:.78rem">${esc(t.phone||'–')}${t.email?`<br><span style="color:var(--muted)">${esc(t.email)}</span>`:''}<br><span style="color:var(--muted)">${t.role}</span></td><td style="min-width:280px;max-width:420px;font-size:.78rem;white-space:pre-wrap;word-break:break-word">${esc(t.message||'')}</td><td style="font-size:.78rem;font-family:var(--font-mono)">${esc(t.orderId||'–')}</td><td><span style="color:${priColor[t.priority]||'#aaa'};font-weight:900;font-size:.75rem">${t.priority?.toUpperCase()}</span></td><td><span class="status-pill ${t.status==='resolved'?'approved':t.status==='in_progress'?'reviewing':'pending'}">${t.status}</span></td><td style="font-size:.78rem;white-space:nowrap">${t.createdAt?fmtDate(t.createdAt):'–'}</td><td style="display:flex;gap:4px;white-space:nowrap"><button class="act-btn" onclick="viewTicket('${t._id}')" style="font-size:.72rem;padding:4px 8px">👁 Xem</button>${t.status!=='resolved'?`<button class="act-btn" onclick="resolveTicket('${t._id}')" style="font-size:.72rem;padding:4px 8px">✅ Xử lý</button>`:''}${t.status==='open'?`<button class="act-btn" onclick="inProgressTicket('${t._id}')" style="font-size:.72rem;padding:4px 8px">🔄</button>`:''}</td></tr>`).join('');
+    tbody.innerHTML = r.data.map(t=>`<tr><td>${typeLabel[t.type]||t.type}</td><td style="font-size:.78rem">${esc(t.phone||'–')}${t.email?`<br><span style="color:var(--muted)">${esc(t.email)}</span>`:''}<br><span style="color:var(--muted)">${t.role}</span></td><td style="min-width:280px;max-width:420px;font-size:.78rem;white-space:pre-wrap;word-break:break-word">${esc(t.message||'')}</td><td style="font-size:.78rem;font-family:var(--font-mono)">${esc(t.orderId||'–')}</td><td><span style="color:${priColor[t.priority]||'#aaa'};font-weight:900;font-size:.75rem">${t.priority?.toUpperCase()}</span></td><td><span class="status-pill ${t.status==='resolved'?'approved':t.status==='in_progress'?'reviewing':'pending'}">${t.status}</span></td><td style="font-size:.78rem;white-space:nowrap">${t.createdAt?fmtDate(t.createdAt):'–'}</td><td style="display:flex;gap:4px;white-space:nowrap"><button class="act-btn" onclick="viewTicket('${t._id}')" style="font-size:.72rem;padding:4px 8px">👁 Xem</button>${t.status!=='resolved'?`<button class="act-btn" onclick="resolveTicket('${t._id}')" style="font-size:.72rem;padding:4px 8px">✅ Xử lý</button>`:''}${t.status==='open'?`<button class="act-btn" onclick="inProgressTicket('${t._id}')" style="font-size:.72rem;padding:4px 8px">🔄</button>`:''}<button class="act-btn" onclick="deleteTicket('${t._id}')" style="font-size:.72rem;padding:4px 8px;color:#e74c3c" title="Xoá ticket vĩnh viễn">🗑️</button></td></tr>`).join('');
   } catch(e) {}
 }
 async function sendTicketReply(id) {
@@ -3813,6 +3813,7 @@ async function sendTicketReply(id) {
 }
 async function resolveTicket(id) { const note = await promptModal('Ghi chú xử lý (không bắt buộc):', '') || ''; try { await apiFetch('/api/admin/support/'+id,'PATCH',{status:'resolved',adminNote:note}); showNotif('✅ Đã xử lý','Ticket đã được đóng'); loadSupportTickets(); } catch(e) {} }
 async function inProgressTicket(id) { try { await apiFetch('/api/admin/support/'+id,'PATCH',{status:'in_progress'}); loadSupportTickets(); } catch(e) {} }
+async function deleteTicket(id) { if (!confirm('⚠️ XÓA VĨNH VIỄN ticket hỗ trợ này?\n\nToàn bộ nội dung ticket sẽ bị xóa, không hoàn tác được.\nNhấn OK để xác nhận.')) return; try { const r = await apiFetch('/api/admin/support/'+id,'DELETE'); if (r.success) { showNotif('🗑️ Đã xóa','Ticket hỗ trợ đã bị xóa','coral'); closeModal(); loadSupportTickets(); } else showNotif('❌ Lỗi', r.message || 'Không xóa được', 'coral'); } catch(e) { showNotif('❌ Lỗi', e.message, 'coral'); } }
 function viewTicket(id) {
   const t = (_supportTickets || []).find(x => String(x._id) === String(id));
   if (!t) return;
@@ -3837,6 +3838,7 @@ function viewTicket(id) {
     <div style="display:flex;gap:10px;margin-top:16px">
       ${t.status !== 'resolved' ? `<button class="modal-save" style="flex:1;background:linear-gradient(135deg,#27ae60,#1e8a4d)" onclick="resolveTicket('${t._id}');closeModal()">✅ Đánh dấu đã xử lý</button>` : ''}
       ${t.status === 'open' ? `<button class="modal-save" style="flex:1" onclick="inProgressTicket('${t._id}');closeModal()">🔄 Đang xử lý</button>` : ''}
+      <button class="modal-cancel" style="color:#e74c3c;border-color:#e74c3c" onclick="deleteTicket('${t._id}')">🗑️ Xoá ticket</button>
     </div>`;
   document.getElementById('overlay').classList.add('show');
 }

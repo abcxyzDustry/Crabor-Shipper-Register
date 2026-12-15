@@ -6118,6 +6118,16 @@ app.get("/api/admin/support", adminAuth, async (req, res) => {
   } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
 });
 
+// DELETE /api/admin/support/:id — Xoá vĩnh viễn ticket hỗ trợ khỏi hồ sơ
+// (chỉ admin; tài khoản viewer chỉ-xem bị chặn ở tầng trên như mọi thao tác ghi)
+app.delete("/api/admin/support/:id", adminAuth, async (req, res) => {
+  try {
+    const t = await SupportTicket.findByIdAndDelete(req.params.id);
+    if (!t) return res.status(404).json({ success: false, message: 'Không tìm thấy ticket' });
+    res.json({ success: true, message: 'Đã xoá ticket' });
+  } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
+});
+
 // PATCH /api/admin/support/:id — Resolve ticket
 app.patch("/api/admin/support/:id", adminAuth, async (req, res) => {
   try {
