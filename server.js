@@ -12050,6 +12050,24 @@ app.get("/api/shipper/contract-documents", async (req, res) => {
   }
 });
 
+// GET /api/partner/contract-documents — ảnh giấy tờ Bên B (đối tác) đã nộp khi
+// đăng ký, để màn hình ký kết hợp đồng hiển thị làm bằng chứng kèm hồ sơ,
+// ngay trên ô đồng ý. Cùng cơ chế với bản shipper ở trên.
+app.get("/api/partner/contract-documents", async (req, res) => {
+  try {
+    await loadSessionFromHeader(req, res);
+    const Model = getPartnerModel(req.session?.partnerModule) || FoodPartner;
+    let doc = null;
+    if (req.session?.partnerId) doc = await Model.findById(req.session.partnerId);
+    if (!doc && req.session?.userPhone) doc = await Model.findOne({ phone: req.session.userPhone });
+    if (!doc) return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
+    res.json({ success: true, plate: '', documents: buildSignedDocuments(doc) });
+  } catch (err) {
+    console.error('[ContractDocs] Error:', err.message);
+    res.status(500).json({ success: false, message: 'Loi server noi bo' });
+  }
+});
+
 // POST /api/shipper/terms-accept — Shipper đồng ý Điều khoản & Chính sách hợp đồng
 app.post("/api/shipper/terms-accept", async (req, res) => {
   try {
