@@ -577,6 +577,9 @@ app.use(globalRateLimit);
 const SEC_LIMITS = [
   // Đổi mật khẩu / mật khẩu giao dịch / đăng nhập admin — ngắn hạn rất nhạy
   { re: /^\/api\/auth\/(admin-login|reset-password|set-password|set-transaction-password)/, max: 5,  winMin: 10 },
+  // Đăng nhập mật khẩu chính: khoá theo tài khoản+IP (subjectKey lấy từ body
+  // khi chưa có phiên) — trước đây chỉ có trần chung 120/phút của global limit
+  { re: /^\/api\/(auth\/login-form|shipper\/login|partner\/login|auth\/google)$/,             max: 10, winMin: 10 },
   { re: /^\/api\/(shipper|partner)\/set-password/,                                        max: 5,  winMin: 60 },
   // Xác minh OTP — kẻ tấn công dò mã 6 số ở đây nhiều nhất
   { re: /^\/api\/auth\/(verify-otp|otp\/verify)/,                        max: 10, winMin: 10 },
@@ -622,6 +625,13 @@ function subjectKey(req) {
     const id = s.userId || s.shipperId || s.partnerId;
     if (id) return 'u:' + id;
   }
+  // Chưa đăng nhập (đăng nhập sai liên tục): khoá theo ĐỊNH DANH trong body
+  // (SĐT/email/username) chứ không chỉ IP — chặn dò mật khẩu từ nhiều IP,
+  // kể cả khi guard chạy trước session middleware trước đây.
+  const b = req.body || {};
+  const ident = String(b.phone || '').replace(/\D/g, '').slice(0, 15)
+    || String(b.email || b.username || '').trim().toLowerCase().slice(0, 60);
+  if (ident) return 'id:' + ident;
   return 'ip:' + (req.ip || 'unknown');
 }
 
@@ -707,7 +717,9 @@ function securityGuard(req, res, next) {
 
   next();
 }
-app.use(securityGuard);
+// (securityGuard được đăng ký SAU session+viewer guard ở dưới — đăng ký ở
+// đây khiến subjectKey() không đọc được phiên đã đăng nhập và req.body theo
+// tài khoản không bao giờ chạy, chỉ còn theo IP.)
 
 // Cho phép xem cảnh báo gần nhất qua endpoint admin (không lộ ra ngoài).
 app.get('/api/admin/security-alerts', (req, res) => {
@@ -722,6 +734,7 @@ setInterval(() => {
   const now = Date.now();
   for (const [k, v] of _secRl) if (now > v.reset) _secRl.delete(k);
   for (const [k, v] of _anom)  if (now > v.reset) _anom.delete(k);
+  for (const [k, v] of __rl) if (now > v.reset) __rl.delete(k);
 }, 5 * 60 * 1000);
 
 // ---------------------------------------------------------------------------
@@ -1013,6 +1026,11 @@ app.use(async (req, res, next) => {
   next();
 });
 
+
+// Lớp giới hạn chặt + phát hiện bất thường — đăng ký SAU session middleware
+// để subjectKey() đọc được phiên đã đăng nhập (đăng ký sớm hơn làm toàn bộ
+// giới hạn theo tài khoản rơi xuống theo IP).
+app.use(securityGuard);
 
 // Track requests for Nova SystemHealth
 app.use((req,res,next)=>{ res.on("finish",()=>SystemHealth.recordRequest(res.statusCode>=500)); next(); });
@@ -7060,6 +7078,33 @@ function rotateSession(req) {
   });
 }
 
+// Huỷ MỌI phiên của một tài khoản (dùng khi đặt lại mật khẩu / admin ban tài
+// khoản). connect-mongo lưu document { _id, session: {...} } với id dạng
+// string trong JSON — query phải theo 'session.*' (bản cũ dùng field trần
+// userPhone/user.userId không tồn tại nên deleteMany xoá 0 document).
+async function destroyAllSessionsForUser(userId, phone) {
+  try {
+    const ids = [userId, String(userId)];
+    const or = [
+      { 'session.userId': { $in: ids } }, { 'session.shipperId': { $in: ids } },
+      { 'session.partnerId': { $in: ids } }, { 'session.adminId': { $in: ids } },
+    ];
+    if (phone) or.push({ 'session.userPhone': String(phone) });
+    await mongoose.connection.db.collection('sessions').deleteMany({ $or: or });
+  } catch (_) { /* không có collection session thì bỏ qua */ }
+}
+
+// Hash bcrypt dùng để cân bằng thời gian phản hồi khi tài khoản không tồn tại
+// (tránh oracle timing phân biệt tài khoản tồn tại hay không).
+let _dummyHash = null;
+function dummyHash() {
+  if (!_dummyHash) {
+    try { _dummyHash = require('bcryptjs').hashSync(crypto.randomBytes(16).toString('hex'), 10); }
+    catch (_) { _dummyHash = '$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv'; }
+  }
+  return _dummyHash;
+}
+
 // Mã đơn PayOS ngẫu nhiên bằng CSPRNG — thay cho Date.now() cũ (đoán được
 // theo thời điểm tạo link, thu hẹp không gian đoán xuống vài nghìn giá trị).
 function genPayosOrderCode() {
@@ -10518,8 +10563,12 @@ app.post("/api/auth/google", async (req, res) => {
     const { sub: googleId, email, name, picture, email_verified } = payload;
     const isEmailVerified = email_verified === true || email_verified === 'true';
 
-    // Tìm hoặc tạo user
-    let user = await User.findOne({ $or: [{ googleId }, { email: email.toLowerCase() }] });
+    // Tìm hoặc tạo user — CHỈ merge theo email khi Google đã xác minh email
+    // (email_verified=true). Claim email chưa xác minh không tin được: kẻ tấn
+    // công tạo Google identity mang email nạn nhân sẽ chiếm tài khoản nạn nhân
+    // nếu merge vô điều kiện (pre-hijacking).
+    let user = await User.findOne({ googleId });
+    if (!user && isEmailVerified) user = await User.findOne({ email: email.toLowerCase() });
     if (!user) {
       user = await User.create({
         googleId,
@@ -10538,7 +10587,10 @@ app.post("/api/auth/google", async (req, res) => {
       await User.findByIdAndUpdate(user._id, { googleId, avatar: picture, emailVerified: isEmailVerified, authMethod: "google" });
       user = await User.findById(user._id);
     }
+    if (user.status === 'banned')
+      return res.status(403).json({ success:false, message:"Tài khoản đã bị khoá. Vui lòng liên hệ hỗ trợ." });
 
+    await rotateSession(req);
     req.session.userId    = user._id;
     req.session.userPhone = user.phone;
     req.session.role      = user.role || "customer";
@@ -10613,11 +10665,11 @@ app.post("/api/auth/google/link", async (req, res) => {
     if (clash) return res.status(409).json({ success:false, message:"Tài khoản Google này đã liên kết với người dùng khác" });
 
     const isFreshEmailVerified = payload.email_verified === true || payload.email_verified === 'true';
-    await User.findByIdAndUpdate(req.session.userId, {
-      googleId,
-      email: email.toLowerCase(),
-      emailVerified: isFreshEmailVerified,
-    });
+    // Chỉ ghi đè email khi Google đã xác minh email đó; chưa xác minh thì chỉ
+    // gắn googleId, giữ nguyên email/emailVerified hiện tại của tài khoản.
+    const linkUpd = { googleId };
+    if (isFreshEmailVerified) { linkUpd.email = email.toLowerCase(); linkUpd.emailVerified = true; }
+    await User.findByIdAndUpdate(req.session.userId, linkUpd);
     const user = await User.findById(req.session.userId).select("googleId emailVerified phoneVerified email");
     res.json({ success:true, message:"Đã xác thực danh tính qua Google!", ...identitySummary(user) });
   } catch(err) {
@@ -10687,7 +10739,8 @@ const cleanPhone = phone ? phone.replace(/\D/g, "") : null;
       loyaltyPts:      0,
     });
 
-    // Tạo session
+    // Tạo session (xoay id chống fixation)
+    await rotateSession(req);
     req.session.userId    = user._id;
     req.session.userPhone = user.phone;
     req.session.role      = "customer";
@@ -10742,6 +10795,7 @@ app.post("/api/auth/register-form", async (req, res) => {
       status:     "active",
     });
 
+    await rotateSession(req);
     req.session.userId    = user._id;
     req.session.userPhone = user.phone;
     req.session.role      = "customer";
@@ -10782,15 +10836,19 @@ app.post("/api/auth/login-form", async (req, res) => {
       : { email: identifier.toLowerCase() };
 
     const user = await User.findOne(query);
-    if (!user)
-      return res.status(400).json({ success:false, message:"Số điện thoại hoặc email chưa được đăng ký" });
-    if (!user.password)
-      return res.status(400).json({ success:false, message:"Tài khoản này đăng nhập qua Google, không có mật khẩu" });
-
     const bcrypt  = require("bcryptjs");
+    // Thông báo lỗi CHUNG cho mọi nhánh sai thông tin (không tồn tại / chưa có
+    // mật khẩu / sai mật khẩu) + so bcrypt giả khi thiếu tài khoản để cân bằng
+    // thời gian — tránh oracle dò SĐT/email tồn tại.
+    if (!user || !user.password) {
+      await bcrypt.compare(String(password), dummyHash()).catch(() => false);
+      return res.status(401).json({ success:false, message:"Thông tin đăng nhập không đúng" });
+    }
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch)
-      return res.status(400).json({ success:false, message:"Mật khẩu không đúng" });
+      return res.status(401).json({ success:false, message:"Thông tin đăng nhập không đúng" });
+    if (user.status === 'banned')
+      return res.status(403).json({ success:false, message:"Tài khoản đã bị khoá. Vui lòng liên hệ hỗ trợ." });
 
     // ── Lớp xác thực thứ 2: OTP email ──
     // Bắt buộc preAuthToken hợp lệ. Ai chỉ biết mật khẩu vẫn không vào được,
@@ -10802,6 +10860,7 @@ app.post("/api/auth/login-form", async (req, res) => {
         return res.status(403).json({ success:false, message:auth.reason, needsOtp:true });
     }
 
+    await rotateSession(req);
     req.session.userId    = user._id;
     req.session.userPhone = user.phone;
     req.session.role      = user.role || "customer";
@@ -11177,11 +11236,7 @@ app.post("/api/auth/set-new-password", async (req, res) => {
     // Huỷ mọi phiên cũ: sau khi đặt lại mật khẩu, phiên đăng nhập bằng mật
     // khẩu cũ không còn đáng tin. Dùng collection trực tiếp vì session đang
     // lưu bằng connect-mongo, không có Mongoose model cho nó.
-    try {
-      await mongoose.connection.db.collection("sessions").deleteMany({
-        $or: [{ userPhone: doc.phone }, { "user.userId": String(doc._id) }],
-      });
-    } catch { /* không có collection session thì bỏ qua */ }
+    await destroyAllSessionsForUser(doc._id, doc.phone);
 
     console.log(`[Auth] ${role} ${cleanPhone} dat mat khau moi qua OTP`);
     res.json({ success: true, message: "Đặt mật khẩu mới thành công. Hãy đăng nhập." });
@@ -11337,11 +11392,7 @@ app.post("/api/auth/reset-password/:type", async (req, res) => {
     await doc.save();
 
     // Huỷ mọi phiên cũ: sau khi đổi mật khẩu, phiên cũ không còn tin cậy.
-    try {
-      await mongoose.connection.db.collection("sessions").deleteMany({
-        $or: [{ userPhone: doc.phone }, { "user.userId": String(doc._id) }],
-      });
-    } catch { /* không có collection session thì bỏ qua */ }
+    await destroyAllSessionsForUser(doc._id, doc.phone);
 
     res.json({ success:true, message:"Đặt lại mật khẩu thành công" });
   } catch (err) {
@@ -11363,6 +11414,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
     const bcrypt = require("bcryptjs");
     const hash   = await bcrypt.hash(newPassword, 10);
     await User.findByIdAndUpdate(user._id, { password:hash, resetToken:null, resetExpiry:null });
+    await destroyAllSessionsForUser(user._id, user.phone);
     res.json({ success:true, message:"Đặt lại mật khẩu thành công! Đăng nhập lại nhé." });
   } catch(err) {
     res.status(500).json({ success:false, message: publicError(err) });
@@ -13332,9 +13384,15 @@ app.post("/api/partner/login", async (req, res) => {
     for (const { model, module } of models) {
       const p = await model.findOne(query);
       if (p) {
-        if (!p.password) return res.status(400).json({ success: false, message: "Tài khoản chưa có mật khẩu. Vui lòng đặt mật khẩu." });
+        if (!p.password) {
+          await bcrypt.compare(String(password), dummyHash()).catch(() => false);
+          return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
+        }
         const ok = await bcrypt.compare(password, p.password);
-        if (!ok) return res.status(401).json({ success: false, message: "Mật khẩu không đúng" });
+        if (!ok) return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
+        if (p.status === 'suspended') {
+          return res.status(403).json({ success: false, status: 'suspended', message: "Tài khoản đang bị tạm khoá. Vui lòng liên hệ hỗ trợ." });
+        }
         if (p.status === 'rejected') {
           return res.status(403).json({ success: false, status: 'rejected', message: "Tài khoản bị từ chối" });
         }
@@ -13356,17 +13414,20 @@ app.post("/api/partner/login", async (req, res) => {
         req.session.role = "partner";
         pruneSessionRoles(req, 'partner');
         await new Promise((resolve, reject) => req.session.save(e => e ? reject(e) : resolve()));
-        // Trả cookie để app lưu session
+        // Trả cookie để app lưu session — partner object đã lược field nhạy cảm
         const cookieStr = buildSignedSessionCookie(req.session.id);
+        const pObj = p.toObject ? p.toObject() : p;
+        delete pObj.password; delete pObj.transactionPassword; delete pObj.resetToken;
         return res.json({
           success: true,
-          partner: p,
+          partner: pObj,
           module,
           cookie: cookieStr,
         });
       }
     }
-    return res.status(404).json({ success: false, message: "Không tìm thấy tài khoản" });
+    await bcrypt.compare(String(password), dummyHash()).catch(() => false);
+    return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
   } catch (err) {
     console.error('[ERR cleaning]', err.message);
     res.status(500).json({ success: false, message: 'Loi server noi bo' });
@@ -13386,9 +13447,17 @@ app.post("/api/auth/admin-login", requireApp, async (req, res) => {
     const admin = await Admin.findOne({ username });
     if (!admin) return res.status(401).json({ success: false, message: "Sai tên đăng nhập" });
     const bcrypt = require("bcryptjs");
-    // Support both plain text (dev) and bcrypt hash (prod)
-    const ok = admin.password === password ||
-      await bcrypt.compare(password, admin.password).catch(() => false);
+    // Chỉ chấp nhận bcrypt; mật khẩu legacy dạng plaintext được so timing-safe
+    // rồi migrate (hash lại) ngay sau lần đăng nhập đúng đầu tiên.
+    const storedPw = String(admin.password || '');
+    const isBcryptHash = /^\$2[aby]\$/.test(storedPw);
+    let ok = false;
+    if (isBcryptHash) ok = await bcrypt.compare(password, storedPw).catch(() => false);
+    else if (storedPw && safeSecretEqual(String(password), storedPw)) {
+      ok = true;
+      admin.password = await bcrypt.hash(String(password), 10);
+      await admin.save().catch(() => {});
+    }
     if (!ok) return res.status(401).json({ success: false, message: "Sai mật khẩu" });
     // Tài khoản viewer bị thu hồi sau 30 ngày
     if (admin.expiresAt && new Date(admin.expiresAt).getTime() <= Date.now())
@@ -17015,11 +17084,16 @@ app.post("/api/shipper/login", async (req, res) => {
     if (!password) return res.status(400).json({ success: false, message: "Thiếu mật khẩu" });
     const query = phone ? { phone: normalizePhone(phone) } : { email: email?.toLowerCase().trim() };
     const shipper = await Shipper.findOne(query);
-    if (!shipper) return res.status(404).json({ success: false, message: "Tài khoản không tồn tại" });
-    if (!shipper.password) return res.status(400).json({ success: false, message: "Chưa thiết lập mật khẩu" });
     const bcrypt  = require("bcryptjs");
+    if (!shipper || !shipper.password) {
+      await bcrypt.compare(String(password), dummyHash()).catch(() => false);
+      return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
+    }
     const isMatch = await bcrypt.compare(password, shipper.password);
-    if (!isMatch) return res.status(401).json({ success: false, message: "Mật khẩu không đúng" });
+    if (!isMatch) return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
+    if (shipper.status === 'suspended') {
+      return res.status(403).json({ success: false, status: 'suspended', message: "Tài khoản đang bị tạm khoá. Vui lòng liên hệ hỗ trợ." });
+    }
 
     // ── Lớp xác thực thứ 2: OTP email ──
     // Mật khẩu đã kiểm ở trên, nên thiếu token không phải bypass — nhưng chỉ cần
@@ -17105,6 +17179,9 @@ const shipper = await Shipper.findOne(query);
     // Ghi xong mới tiêu token
     consumePwAuth(preAuthToken, 'shipper', needPhone, pwCheck.scope);
     
+    // Huỷ phiên cũ + xoay session id trước khi cấp phiên mới qua đặt mật khẩu
+    await destroyAllSessionsForUser(shipper._id, shipper.phone);
+    await rotateSession(req);
     // Tạo session
     req.session.shipperId = shipper._id;
     req.session.userPhone = shipper.phone;
@@ -22048,6 +22125,8 @@ app.patch("/api/admin/customers/:id/status", adminAuth, async (req, res) => {
       { new: true }
     );
     if (!user) return res.status(404).json({ success: false, message: "Không tìm thấy user" });
+    // Ban tài khoản: hủy mọi phiên đang sống của user này ngay lập tức
+    if (user.status === 'banned') await destroyAllSessionsForUser(user._id, user.phone);
     res.json({ success: true, user });
   } catch (err) {
     console.error('[ERR cleaning]', err.message);
@@ -23392,6 +23471,7 @@ app.post("/api/auth/otp/reset-password", async (req, res) => {
       ]});
     } catch (e) { console.error('[reset-password] session cleanup:', e.message); }
 
+    await rotateSession(req);
     // Tạo session luôn để user đăng nhập ngay
     if (userType === 'shipper') {
       req.session.shipperId = updatedUser._id;
@@ -23681,6 +23761,9 @@ app.post("/api/auth/set-password", async (req, res) => {
     // Ghi xong mới tiêu token
     consumePwAuth(preAuthToken, 'customer', verifiedPhone, pwCheck.scope);
 
+    // Huỷ phiên cũ + xoay session id trước khi cấp phiên mới qua đặt mật khẩu
+    await destroyAllSessionsForUser(user._id, user.phone);
+    await rotateSession(req);
     // Tạo session
     req.session.userId   = user._id;
     req.session.userPhone = user.phone;
