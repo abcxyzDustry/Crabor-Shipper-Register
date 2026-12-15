@@ -815,30 +815,47 @@ const BODY_MAX_ARRAY = 200;
 const BODY_MAX_DEPTH = 10;
 const BODY_BAD_KEYS  = new Set(['__proto__', 'constructor', 'prototype']);
 
+// Escape chuỗi người dùng trước khi đưa vào RegExp/$regex của MongoDB:
+// tránh regex injection (pattern tự chế) + ReDoS qua nested quantifier.
+// Giới hạn 100 ký tự — mọi từ khóa tìm kiếm hợp lệ đều ngắn hơn thế.
+function escRe(s) {
+  return String(s ?? '').slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function sanitizeRequest(req, res, next) {
-  const sanitize = (obj, depth = 0) => {
-    if(!obj || typeof obj!=='object' || depth > BODY_MAX_DEPTH) return;
-    if(Array.isArray(obj)){
-      // Cắt bớt phần tử thay vì xoá hẳn: client hợp lệ không gửi mảng dài
-      // hơn thế, còn kẻ tấn công thì mất hiệu lực ngay.
-      if(obj.length > BODY_MAX_ARRAY) obj.length = BODY_MAX_ARRAY;
-      for(let i=0;i<obj.length;i++) sanitize(obj[i], depth+1);
-      return;
+  // Duyệt bằng stack lặp thay đệ quy: kiểm tra TÊN KEY ở MỌI độ sâu (bản đệ
+  // quy cũ thoát không kiểm khi depth>10 — payload lồng ≥11 tầng giữ nguyên
+  // được $ne/__proto__). Ngân sách 5000 container: vượt thì trả 400 luôn
+  // thay vì bỏ qua phần còn lại (payload hợp lệ không bao giờ phình tới mức này).
+  const sanitize = (root) => {
+    if (!root || typeof root !== 'object') return true;
+    let budget = 5000;
+    const stack = [root];
+    while (stack.length) {
+      if (budget-- <= 0) return false;
+      const obj = stack.pop();
+      if (!obj || typeof obj !== 'object') continue;
+      if (Array.isArray(obj)) {
+        // Cắt bớt phần tử thay vì xoá hẳn: client hợp lệ không gửi mảng dài
+        // hơn thế, còn kẻ tấn công thì mất hiệu lực ngay.
+        if (obj.length > BODY_MAX_ARRAY) obj.length = BODY_MAX_ARRAY;
+        for (let i = 0; i < obj.length; i++) {
+          const v = obj[i];
+          if (v && typeof v === 'object') stack.push(v);
+        }
+        continue;
+      }
+      for (const k of Object.keys(obj)) {
+        if (BODY_BAD_KEYS.has(k) || k.startsWith('$') || k.includes('.')) { delete obj[k]; continue; }
+        const v = obj[k];
+        if (v && typeof v === 'object') stack.push(v);
+      }
     }
-    for(const k of Object.keys(obj)){
-      // KHÔNG được "hết ngân sách thì bỏ qua". Bản đầu tiên tôi viết
-      // `if(++keys > 500) return;` — hết 500 khoá là DỪNG QUÉT, nên kẻ tấn công
-      // gửi body 2000 khoá với khoá thứ 501 là `{ $ne: null }` là lọt qua.
-      // Bản thứ hai đổi thành "bỏ qua phần con" — vẫn hỏng vì $ne nằm BÊN
-      // TRONG mảng con đó.
-      // Cách đúng: quét hết tên khoá (rẻ, O(1) mỗi khoá) và chỉ giới hạn việc
-      // ĐI XUỐNG. Chống DoS đã có sẵn ở chỗ khác rồi: express.json giới hạn
-      // 15MB và BODY_MAX_DEPTH chặn lồng sâu.
-      if(BODY_BAD_KEYS.has(k) || k.startsWith('$') || k.includes('.')){ delete obj[k]; continue; }
-      sanitize(obj[k], depth+1);
-    }
+    return true;
   };
-  sanitize(req.body); sanitize(req.query); sanitize(req.params);
+  if (!sanitize(req.body) || !sanitize(req.query) || !sanitize(req.params)) {
+    return res.status(400).json({ success: false, message: 'Dữ liệu gửi lên không hợp lệ' });
+  }
   next();
 }
 // ── Capture raw body để verify chữ ký webhook SePay HMAC ──
@@ -959,12 +976,14 @@ app.use(session({
 // Tài khoản viewer (Bộ Công Thương) chỉ được đọc: chặn mọi request ghi
 // và tự động thu hồi phiên khi quá hạn 30 ngày. Phải đặt SAU session middleware.
 app.use(async (req, res, next) => {
-  // Chỉ coi là phiên viewer khi chưa đăng nhập tài khoản thật nào: sau khi
-  // đăng nhập customer/shipper/partner/admin thật trên cùng trình duyệt, cờ
-  // preview còn sót trong phiên phải hết hiệu lực, nếu không mọi thao tác ghi
-  // sẽ bị chặn oan (kể cả khi phiên không được xoay vòng lúc đăng nhập).
-  const hasRealAccount = !!(req.session && (req.session.adminId || req.session.userId || req.session.shipperId || req.session.partnerId));
-  const isViewerSession = req.session && !hasRealAccount && (req.session.role === 'viewer' || req.session.previewViewer);
+  // Phiên viewer = role 'viewer' (kể cả khi đã có adminId của tài khoản viewer
+  // được cấp qua cổng preview — case này TUYỆT ĐỐI không được miễn trừ, nếu
+  // không viewer thành admin toàn quyền ghi), hoặc cờ previewViewer khi chưa
+  // đăng nhập tài khoản THƯỜNG nào. Sau khi đăng nhập customer/shipper/
+  // partner/admin thật (role khác 'viewer'), cờ preview còn sót hết hiệu lực.
+  const hasRealAccount = !!(req.session && (req.session.userId || req.session.shipperId || req.session.partnerId
+    || (req.session.adminId && req.session.role && req.session.role !== 'viewer')));
+  const isViewerSession = req.session && (req.session.role === 'viewer' || (req.session.previewViewer && !hasRealAccount));
   if (!isViewerSession) return next();
   // Phiên preview (đường dẫn bí mật) phải đăng nhập được bằng tài khoản viewer
   // được cấp — cho qua đúng endpoint đăng nhập, mọi request ghi khác vẫn bị chặn dưới.
@@ -1763,6 +1782,7 @@ const shipperSchema = new mongoose.Schema({
   plan:        { type: String, enum: ["early_bird","standard"], default: "standard" },
   fee:         { type: Number, default: 200000, min: 0 },
   feeStatus:   { type: String, enum: ["unpaid","paid"], default: "unpaid" },
+  feePayosOrderCode: { type: String }, // mã link PayOS phí hồ sơ đã cấp cho shipper này (confirm phải khớp)
   status:      { type: String, enum: ["pending","reviewing","approved","rejected","active","suspended"], default: "pending" },
   online:      { type: Boolean, default: false },
   location:        { lat: { type: Number }, lng: { type: Number } },
@@ -3759,12 +3779,12 @@ app.post("/api/payment/confirm", async (req, res) => {
 
     // Chua co SePay: kiem tra SePayTx co khop khong (ref chua phone hoac registerId, amount >= fee)
     const orRef = [
-      { ref: { $regex: shipper.phone, $options: "i" } },
-      { ref: { $regex: shipper.registerId, $options: "i" } }
+      { ref: { $regex: escRe(shipper.phone), $options: "i" } },
+      { ref: { $regex: escRe(shipper.registerId), $options: "i" } }
     ];
     // Them CRB-S- suffix
     const suffix = shipper.registerId ? shipper.registerId.split("-").pop() : "";
-    if (suffix) orRef.push({ ref: { $regex: suffix, $options: "i" } });
+    if (suffix) orRef.push({ ref: { $regex: escRe(suffix), $options: "i" } });
 
     const sepayTx = await SePayTx.findOne({
       $or: orRef,
@@ -3832,11 +3852,11 @@ app.post("/api/shipper/fee/confirm", async (req, res) => {
       return res.json({ success: true, data: { registerId: shipper.registerId, paid: true, verified: true } });
     }
     const orRef = [
-      { ref: { $regex: shipper.phone, $options: "i" } },
-      { ref: { $regex: shipper.registerId, $options: "i" } }
+      { ref: { $regex: escRe(shipper.phone), $options: "i" } },
+      { ref: { $regex: escRe(shipper.registerId), $options: "i" } }
     ];
     const suffix = shipper.registerId ? shipper.registerId.split("-").pop() : "";
-    if (suffix) orRef.push({ ref: { $regex: suffix, $options: "i" } });
+    if (suffix) orRef.push({ ref: { $regex: escRe(suffix), $options: "i" } });
     const sepayTx = await SePayTx.findOne({ $or: orRef, amount: { $gte: need - 1000 }, handled: true }).sort({ createdAt: -1 });
     if (!sepayTx) {
       return res.status(402).json({ success: false, message: "Chưa nhận được thanh toán SePay. Vui lòng kiểm tra nội dung CK và số tiền " + need.toLocaleString("vi-VN") + "đ.", pending: true, need, feeStatus: shipper.feeStatus });
@@ -3862,7 +3882,7 @@ app.post("/api/shipper/fee/payos/create", async (req, res) => {
     const amount = 200000; // Phí hồ sơ cố định theo Thỏa thuận hợp tác
     if (!amount || amount <= 0) return res.status(400).json({ success: false, message: "Phí đăng ký không hợp lệ" });
 
-    const orderCode = parseInt(Date.now().toString().slice(-9));
+    const orderCode = genPayosOrderCode();
     const desc = (`Phí CRABOR ${String(shipper.registerId || "").slice(-8)}`).trim().slice(0, 25);
     const paymentData = {
       orderCode,
@@ -3874,6 +3894,8 @@ app.post("/api/shipper/fee/payos/create", async (req, res) => {
     let link;
     if (typeof payOS.paymentRequests?.create === 'function') link = await payOS.paymentRequests.create(paymentData);
     else link = await payOS.createPaymentLink(paymentData);
+    // Lưu mã link đã cấp cho đúng shipper này — bước confirm bắt buộc khớp mã này
+    await Shipper.findByIdAndUpdate(shipper._id, { feePayosOrderCode: String(orderCode) });
     res.json({ success: true, checkoutUrl: link.checkoutUrl, orderCode, amount, description: desc });
   } catch (err) {
     console.error('[ERR cleaning]', err.message);
@@ -3890,7 +3912,14 @@ app.post("/api/shipper/fee/payos/confirm", async (req, res) => {
     if (!orderCode || !payOS) return res.status(400).json({ success: false, message: "Thiếu orderCode hoặc PayOS chưa sẵn sàng" });
     let info = null;
     if (typeof payOS.paymentRequests?.get === 'function') info = await payOS.paymentRequests.get(String(orderCode));
-    const paid = info?.status === "PAID";
+    // Chỉ ghi nhận đã trả phí khi: link PAID + đúng mã đã cấp cho shipper này +
+    // số tiền thực trả >= 199.000đ. Trước đây bất kỳ link PAID nào cũng được
+    // tính là phí của người đang đăng nhập (trả 1.000đ là qua).
+    const shipperDoc = await Shipper.findById(req.session.shipperId).select("feePayosOrderCode").lean();
+    const amountPaid = Math.round(Number(info?.amountPaid ?? info?.amount ?? 0)) || 0;
+    const codeMatches = !!shipperDoc?.feePayosOrderCode && String(orderCode) === String(shipperDoc.feePayosOrderCode);
+    const paid = info?.status === "PAID" && codeMatches && amountPaid >= 199000;
+    if (info?.status === "PAID" && !paid) console.warn(`[ShipperFee PayOS] PAID nhưng không hợp lệ (codeMatches=${codeMatches}, amountPaid=${amountPaid}) cho shipper ${req.session.shipperId}`);
     if (paid) {
       await Shipper.findByIdAndUpdate(req.session.shipperId, {
         feeStatus: "paid",
@@ -6052,7 +6081,7 @@ app.post("/api/support/order", async (req, res) => {
           let p = null;
           if (idOrCode && mongoose.isValidObjectId(idOrCode)) p = await model.findById(idOrCode).lean();
           if (!p && idOrCode) {
-            const c = new RegExp(`^${cleanCode(idOrCode)}$`, 'i');
+            const c = new RegExp(`^${escRe(cleanCode(idOrCode))}$`, 'i');
             p = await model.findOne({ $or: [{ registerId: c }, { phone: c }] }).lean();
           }
           if (!p && phone) p = await model.findOne({ phone: String(phone).trim() }).lean();
@@ -6088,7 +6117,7 @@ app.post("/api/support/order", async (req, res) => {
       let shipperTarget = null;
       if (orderRef?.shipperId) shipperTarget = await Shipper.findById(orderRef.shipperId).lean();
       if (!shipperTarget && shipperCode) {
-        const c = new RegExp(`^${cleanCode(shipperCode)}$`, 'i');
+        const c = new RegExp(`^${escRe(cleanCode(shipperCode))}$`, 'i');
         shipperTarget = await Shipper.findOne({ $or: [{ registerId: c }, { phone: cleanCode(shipperCode) }] }).lean();
       }
       if (shipperTarget) {
@@ -6356,11 +6385,12 @@ app.post("/api/partner/featured/request", async (req, res) => {
       return res.status(400).json({ success:false, message:"Quán đang trong thời gian nổi bật" });
 
     const bannerImageUp = await uploadImageToCloudinary(bannerImage, "banners");
+    const bannerVerticalUp = bannerVertical ? await uploadImageToCloudinary(bannerVertical, "banners") : bannerVertical;
     const request = await FeaturedRequest.create({
       partnerId: partner._id,
       partnerName: partner.bizName || partner.fullName || "Quán",
       bannerImage: bannerImageUp,
-      bannerVertical,
+      bannerVertical: bannerVerticalUp,
       hours: pkg.hours,
       amount: pkg.price,
       paymentMethod,
@@ -6400,7 +6430,7 @@ app.post("/api/partner/featured/request", async (req, res) => {
     // PayOS: tạo link thanh toán
     if (paymentMethod === "payos") {
       try {
-        const orderCode = parseInt(Date.now().toString().slice(-9));
+        const orderCode = genPayosOrderCode();
         const description = "CRABOR NOI BAT " + pkg.hours + "h";
         if (payOS) {
           const paymentData = {
@@ -6425,7 +6455,7 @@ app.post("/api/partner/featured/request", async (req, res) => {
         }
       } catch (e) {
         console.warn("[Featured PayOS] fallback:", e.message);
-        request.payosOrderCode = String(parseInt(Date.now().toString().slice(-9)));
+        request.payosOrderCode = String(genPayosOrderCode());
         await request.save();
         payExtra = { payosError: e.message };
       }
@@ -6858,7 +6888,7 @@ app.get("/api/admin/menu-items", adminAuth, async (req, res) => {
   try {
     const { q, violation, page = 1, limit = 50 } = req.query;
     const filter = {};
-    if (q) filter.$or = [{ name: new RegExp(q, "i") }, { description: new RegExp(q, "i") }, { category: new RegExp(q, "i") }];
+    if (q) filter.$or = [{ name: new RegExp(escRe(q), "i") }, { description: new RegExp(escRe(q), "i") }, { category: new RegExp(escRe(q), "i") }];
     if (req.query.partner) filter.partnerId = req.query.partner;
     if (violation === "1") filter.violationKeyword = { $ne: null };
     if (violation === "0") filter.violationKeyword = { $eq: null };
@@ -7028,6 +7058,12 @@ function rotateSession(req) {
     if (typeof req.session?.regenerate !== "function") return resolve();
     req.session.regenerate((err) => resolve(err || null));
   });
+}
+
+// Mã đơn PayOS ngẫu nhiên bằng CSPRNG — thay cho Date.now() cũ (đoán được
+// theo thời điểm tạo link, thu hẹp không gian đoán xuống vài nghìn giá trị).
+function genPayosOrderCode() {
+  return Number(BigInt('0x' + crypto.randomBytes(6).toString('hex')));
 }
 
 
@@ -8022,7 +8058,7 @@ app.post("/api/bnpl/invoice/:id/pay", async (req,res) => {
 
     // payos
     if (!payOS) return res.status(503).json({success:false,message:'PayOS chưa cấu hình'});
-    const orderCode = Number(String(Date.now()).slice(-9));
+    const orderCode = genPayosOrderCode();
     const paymentData = {
       orderCode,
       amount: Math.round(dueNow),
@@ -8458,7 +8494,7 @@ app.get("/api/admin/bnpl/invoices", adminAuth, async (req,res)=>{
     const filter={};
     if(status && status!=='all') filter.status=status;
     if(q) {
-      const users = await User.find({$or:[{phone:{$regex:q,$options:'i'}},{email:{$regex:q,$options:'i'}},{fullName:{$regex:q,$options:'i'}}]}).select('_id');
+      const users = await User.find({$or:[{phone:{$regex:escRe(q),$options:'i'}},{email:{$regex:escRe(q),$options:'i'}},{fullName:{$regex:escRe(q),$options:'i'}}]}).select('_id');
       filter.userId={$in: users.map(u=>u._id)};
     }
     const total = await BNPLInvoice.countDocuments(filter);
@@ -8477,7 +8513,7 @@ app.get("/api/admin/loans", adminAuth, async (req,res)=>{
     const filter={};
     if(status && status!=='all') filter.status=status;
     if(q) {
-      const users = await User.find({$or:[{phone:{$regex:q,$options:'i'}},{email:{$regex:q,$options:'i'}},{fullName:{$regex:q,$options:'i'}}]}).select('_id');
+      const users = await User.find({$or:[{phone:{$regex:escRe(q),$options:'i'}},{email:{$regex:escRe(q),$options:'i'}},{fullName:{$regex:escRe(q),$options:'i'}}]}).select('_id');
       filter.userId={$in: users.map(u=>u._id)};
     }
     const total = await Loan.countDocuments(filter);
@@ -8531,6 +8567,12 @@ async function processSePayPayment(payload, ioRef, force = false) {
   // Chỉ xử lý tiền vào
   if (transferType !== 'in') return { handled: true };
 
+  // Chỉ xử lý giao dịch vào đúng tài khoản cấu hình
+  if (SEPAY_CONFIG.accountNo && payload.accountNumber && String(payload.accountNumber).replace(/\D/g, '') !== String(SEPAY_CONFIG.accountNo).replace(/\D/g, '')) {
+    console.warn('[SEPAY] Bỏ qua giao dịch vào tài khoản lạ:', payload.accountNumber);
+    return { handled: true };
+  }
+
   const amount    = Number(transferAmount);
   const rawRef    = (content || referenceCode || '').toUpperCase().trim();
 
@@ -8583,7 +8625,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
   const bnplMatch = rawRef.match(/BNPL([A-Z0-9]{6,8})/);
   if (bnplMatch) {
     const suffix = bnplMatch[1];
-    const inv = await BNPLInvoice.findOne({ sePayRef: { $regex: suffix, $options:'i' }, status:{$in:['issued','overdue','installment']} });
+    const inv = await BNPLInvoice.findOne({ sePayRef: { $regex: escRe(suffix), $options:'i' }, status:{$in:['issued','overdue','installment']} });
     if (inv && inv.isInstallment && inv.status === 'installment') {
       const fullRemaining = inv.finalAmount || 0;
       const dueNowSingle = inv.paymentAmount || inv.perTerm || Math.ceil(fullRemaining/(inv.installTerms||1));
@@ -8633,8 +8675,8 @@ async function processSePayPayment(payload, ioRef, force = false) {
   const regMatch = rawRef.match(/CRB-FP-([A-Z0-9]+)/i);
   if (shipMatch && !handled) {
     const appId = shipMatch[1];
-    const app_ = await Shipper.findOne({ appId: { $regex: appId, $options:'i' }, status:'pending_payment' });
-    if (app_) {
+    const app_ = await Shipper.findOne({ appId: { $regex: escRe(appId), $options:'i' }, status:'pending_payment' });
+    if (app_ && amount + 1000 >= 200000) {
       await Shipper.findByIdAndUpdate(app_._id, { status:'approved', paidAt: new Date(), feePaid: amount, feeStatus:'paid', approvedAt: new Date(), approvedBy: 'sepay_auto' });
       ioInstance?.to('admin').emit('shipperApproved', { shipperId: app_._id, auto: true });
       ioInstance?.to('admin').emit('shipperFeePaid', { shipperId: app_._id });
@@ -8645,8 +8687,8 @@ async function processSePayPayment(payload, ioRef, force = false) {
   // App shipper QR: noi dung CRABOR CRB-FP-XXXX -> auto phe duyet
   if (regMatch && !handled) {
     const regSuffix = regMatch[1];
-    const app_ = await Shipper.findOne({ registerId: { $regex: '^CRB-FP-' + regSuffix + '$', $options:'i' } });
-    if (app_) {
+    const app_ = await Shipper.findOne({ registerId: { $regex: '^CRB-FP-' + escRe(regSuffix) + '$', $options:'i' } });
+    if (app_ && amount + 1000 >= 200000) {
       const upd = { feeStatus:'paid', paidAt: new Date(), feePaid: amount };
       if (app_.status !== 'approved' && app_.status !== 'active') { upd.status = 'approved'; upd.approvedAt = new Date(); upd.approvedBy = 'sepay_auto'; }
       await Shipper.findByIdAndUpdate(app_._id, upd);
@@ -8708,7 +8750,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
   if (partnerMatch && !handled) {
     const appId = partnerMatch[1];
     for (const Model of [FoodPartner, GiatLa, GiupViec, ChinaShop]) {
-      const p = await Model.findOne({ appId: { $regex: appId, $options:'i' }, status:'pending_payment' });
+      const p = await Model.findOne({ appId: { $regex: escRe(appId), $options:'i' }, status:'pending_payment' });
       if (p) {
         await Model.findByIdAndUpdate(p._id, { status:'pending_review', paidAt:new Date(), feePaid:amount });
         ioInstance?.to('admin').emit('partnerFeePaid', { partnerId:p._id });
@@ -8728,7 +8770,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
     // _id là ObjectId (binary) — không regex được trực tiếp.
     // So sánh qua $toString hex để khớp 8 ký tự cuối.
     const user = await User.findOne({
-      $expr: { $regexMatch: { input: { $toString: "$_id" }, regex: new RegExp(uid + "$", "i") } },
+      $expr: { $regexMatch: { input: { $toString: "$_id" }, regex: new RegExp(escRe(uid) + "$", "i") } },
     }).catch(() => null);
     if (user && amount >= 10000) {
       // Chống cộng đúp khi webhook + polling chạy song song trên CÙNG giao dịch.
@@ -8766,7 +8808,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
   if (loanMatch && !handled) {
     const suffix = loanMatch[1];
     const loan = await Loan.findOne({
-      $expr: { $regexMatch: { input: { $toString: "$_id" }, regex: new RegExp(suffix + "$", "i") } },
+      $expr: { $regexMatch: { input: { $toString: "$_id" }, regex: new RegExp(escRe(suffix) + "$", "i") } },
       status: { $in: ['approved', 'active'] },
     });
     if (loan && amount > 0) {
@@ -8787,11 +8829,11 @@ async function processSePayPayment(payload, ioRef, force = false) {
     // Match theo sePayRef (nếu QR được tạo từ server) HOẶC theo orderId
     // (nếu shipper app fallback tạo QR client-side, sePayRef chưa được lưu DB).
     // orderId dạng "ORD-XXX-XXXX" → sau khi bỏ dấu "-" khớp đuôi với suffix.
-    const orderIdPat = new RegExp(suffix.split("").join("-?") + "$", "i");
+    const orderIdPat = new RegExp(suffix.split("").map(escRe).join("-?") + "$", "i");
     let order = await Order.findOne({
       paymentStatus: { $in: ["unpaid", "pending_review"] },
       $or: [
-        { sePayRef: { $regex: suffix, $options: "i" } },
+        { sePayRef: { $regex: escRe(suffix), $options: "i" } },
         { orderId: { $regex: orderIdPat } },
       ],
     });
@@ -8889,7 +8931,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
     if (!handled && !order && txId) {
       const dup = await Order.findOne({
         $or: [
-          { sePayRef: { $regex: suffix, $options: "i" } },
+          { sePayRef: { $regex: escRe(suffix), $options: "i" } },
           { orderId: { $regex: orderIdPat } },
         ],
       }).select("orderId paymentStatus sePayRef").lean().catch(() => null);
@@ -8899,7 +8941,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
         // Đã có bản ghi KHÁC khớp đơn này → đây mới là lần CK thứ 2 thật (hoặc trùng kênh, cần đối chiếu bank ref)
         let otherMatched = null;
         if (codeInTx) {
-          otherMatched = await SePayTx.findOne({ txId: { $ne: String(txId) }, ref: { $regex: suffix, $options: "i" }, note: "matched" }).select("txId").lean().catch(() => null);
+          otherMatched = await SePayTx.findOne({ txId: { $ne: String(txId) }, ref: { $regex: escRe(suffix), $options: "i" }, note: "matched" }).select("txId").lean().catch(() => null);
         }
         if (codeInTx && !otherMatched) {
           await SePayTx.updateOne({ txId }, { $set: { handled: true, note: 'matched' } }).catch(() => {});
@@ -8928,11 +8970,11 @@ async function processSePayPayment(payload, ioRef, force = false) {
   const lauMatch = rawRef.match(/CRLAU([A-Z0-9]{6,10})/);
   if (lauMatch && !handled) {
     const suffix = lauMatch[1];
-    const lauIdPat = new RegExp(suffix.split("").join("-?") + "$", "i");
+    const lauIdPat = new RegExp(suffix.split("").map(escRe).join("-?") + "$", "i");
     let lau = await LaundryOrder.findOne({
       paymentStatus: { $in: ["unpaid", "pending_review"] },
       $or: [
-        { sePayRef: { $regex: suffix, $options: "i" } },
+        { sePayRef: { $regex: escRe(suffix), $options: "i" } },
         { orderId: { $regex: lauIdPat } },
       ],
     });
@@ -9011,7 +9053,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
     if (!handled && !lau && txId) {
       const dupL = await LaundryOrder.findOne({
         $or: [
-          { sePayRef: { $regex: suffix, $options: "i" } },
+          { sePayRef: { $regex: escRe(suffix), $options: "i" } },
           { orderId: { $regex: lauIdPat } },
         ],
       }).select("orderId paymentStatus sePayRef").lean().catch(() => null);
@@ -9019,7 +9061,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
         const codeInTx = dupL.sePayRef && rawRef && (rawRef.includes(dupL.sePayRef) || dupL.sePayRef.includes(rawRef));
         let otherMatched = null;
         if (codeInTx) {
-          otherMatched = await SePayTx.findOne({ txId: { $ne: String(txId) }, ref: { $regex: suffix, $options: "i" }, note: "matched" }).select("txId").lean().catch(() => null);
+          otherMatched = await SePayTx.findOne({ txId: { $ne: String(txId) }, ref: { $regex: escRe(suffix), $options: "i" }, note: "matched" }).select("txId").lean().catch(() => null);
         }
         if (codeInTx && !otherMatched) {
           await SePayTx.updateOne({ txId }, { $set: { handled: true, note: 'matched' } }).catch(() => {});
@@ -9050,13 +9092,13 @@ async function processSePayPayment(payload, ioRef, force = false) {
   const clnMatch = rawRef.match(/CRCLN([A-Z0-9]{6,10})/);
   if (clnMatch && !handled) {
     const suffix = clnMatch[1];
-    const clnIdPat = new RegExp(suffix.split("").join("-?") + "$", "i");
+    const clnIdPat = new RegExp(suffix.split("").map(escRe).join("-?") + "$", "i");
     let cln = null;
     if (mongoose.models.CleaningOrder) {
       cln = await CleaningOrder.findOne({
         paymentStatus: { $in: ["unpaid", "pending_review"] },
         $or: [
-          { sePayRef: { $regex: suffix, $options: "i" } },
+          { sePayRef: { $regex: escRe(suffix), $options: "i" } },
           { orderId: { $regex: clnIdPat } },
         ],
       });
@@ -9131,7 +9173,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
     if (!handled && !cln && txId) {
       const dupC = await CleaningOrder.findOne({
         $or: [
-          { sePayRef: { $regex: suffix, $options: "i" } },
+          { sePayRef: { $regex: escRe(suffix), $options: "i" } },
           { orderId: { $regex: clnIdPat } },
         ],
       }).select("orderId paymentStatus sePayRef").lean().catch(() => null);
@@ -9139,7 +9181,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
         const codeInTx = dupC.sePayRef && rawRef && (rawRef.includes(dupC.sePayRef) || dupC.sePayRef.includes(rawRef));
         let otherMatched = null;
         if (codeInTx) {
-          otherMatched = await SePayTx.findOne({ txId: { $ne: String(txId) }, ref: { $regex: suffix, $options: "i" }, note: "matched" }).select("txId").lean().catch(() => null);
+          otherMatched = await SePayTx.findOne({ txId: { $ne: String(txId) }, ref: { $regex: escRe(suffix), $options: "i" }, note: "matched" }).select("txId").lean().catch(() => null);
         }
         if (codeInTx && !otherMatched) {
           await SePayTx.updateOne({ txId }, { $set: { handled: true, note: 'matched' } }).catch(() => {});
@@ -9158,7 +9200,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
   if (ftrMatch && !handled) {
     const suffix = ftrMatch[1];
     const ftr = await FeaturedRequest.findOne({
-      sePayRef: { $regex: suffix, $options: "i" },
+      sePayRef: { $regex: escRe(suffix), $options: "i" },
       paymentStatus: { $in: ["unpaid", "pending_review"] },
     });
     if (ftr && amount >= (ftr.amount - 1000)) {
@@ -9177,7 +9219,7 @@ async function processSePayPayment(payload, ioRef, force = false) {
   if (cashMatch && !handled) {
     const suffix = cashMatch[1];
     const pay = await CashSettlementPayment.findOne({
-      sePayRef: { $regex: suffix, $options: "i" },
+      sePayRef: { $regex: escRe(suffix), $options: "i" },
       status: "pending",
     });
     if (pay && amount >= (pay.amount - 1000)) {
@@ -9246,7 +9288,10 @@ function verifySePayWebhook(req) {
     }
     return { ok: true };
   }
-  return { ok: true }; // Không cấu hình → không xác thực
+  // Thiếu cả hai secret: production phải FAIL-CLOSED — bản cũ trả ok:true
+  // khiến bất kỳ ai cũng giả được webhook cộng thẳng tiền vào ví.
+  if (IS_PROD) return { ok: false, reason: 'SePay webhook chưa cấu hình secret' };
+  return { ok: true }; // dev/test mới cho qua
 }
 
 // GET /api/webhook/sepay — xác minh URL (SePay/trình duyệt kiểm tra)
@@ -11654,7 +11699,7 @@ app.get("/api/agent/jobs/:id/download", executorAuth, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Jar chưa sẵn sàng' });
     }
     const zlib = require('zlib');
-    const buf = zlib.gunzipSync(Buffer.from(job.result.jarB64, 'base64'));
+    const buf = zlib.gunzipSync(Buffer.from(job.result.jarB64, 'base64'), { maxOutputLength: 64 * 1024 * 1024 });
     const fname = String(job.result.jarName || (job.request?.pluginName || 'plugin') + '.jar').replace(/[^\w.\-]/g, '_');
     res.setHeader('Content-Type', 'application/java-archive');
     res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
@@ -12579,9 +12624,23 @@ app.get("/api/admin/contracts-signed/:type/:id/pdf", adminAuth, async (req, res)
           if (typeof d.url === 'string' && d.url.startsWith('data:')) {
             const m = d.url.match(/^data:([^;,]+)?(;base64)?,([\s\S]*)$/);
             if (m && m[2]) d.buffer = Buffer.from(m[3], 'base64');
-          } else if (typeof d.url === 'string' && /^https?:\/\//.test(d.url)) {
+          } else if (typeof d.url === 'string' && d.url.startsWith('https://res.cloudinary.com/')) {
+            // Chỉ tải ảnh từ Cloudinary của dự án — URL giấy tờ do client tự
+            // khai báo từng được lưu nguyên văn (SSRF qua PDF). Đọc stream có
+            // trần 2MB để URL độc hại không thể ngốn RAM server.
             const ir = await fetch(d.url, { signal: AbortSignal.timeout(8000) });
-            if (ir.ok) d.buffer = Buffer.from(await ir.arrayBuffer());
+            if (ir.ok && ir.body) {
+              const chunks = []; let total = 0;
+              const reader = ir.body.getReader();
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                total += value.length;
+                if (total > 2 * 1024 * 1024) { await reader.cancel().catch(() => {}); chunks.length = 0; break; }
+                chunks.push(Buffer.from(value));
+              }
+              if (chunks.length) d.buffer = Buffer.concat(chunks);
+            }
           }
         } catch (_) { /* bỏ qua ảnh lỗi */ }
       }
@@ -13028,7 +13087,11 @@ function inspectImageDataUrl(data) {
                buf[3] === 0x47 && buf[4] === 0x0D && buf[5] === 0x0A && buf[6] === 0x1A && buf[7] === 0x0A;
   const webp = buf.length > 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
   if (!jpeg && !png && !webp) return null;
-  return { mime: String(m[1]).toLowerCase(), buf };
+  // MIME khai báo phải khớp đúng định dạng thật theo magic-byte
+  // (trước đây chỉ kiểm độc lập nên data:image/png chứa bytes JPEG vẫn qua)
+  const detected = jpeg ? 'image/jpeg' : png ? 'image/png' : 'image/webp';
+  if (detected !== String(m[1]).toLowerCase()) return null;
+  return { mime: detected, buf };
 }
 function assertImageOnly(data, maxBytes = 1.5 * 1024 * 1024) {
   const img = inspectImageDataUrl(data);
@@ -13041,7 +13104,17 @@ function assertImageOnly(data, maxBytes = 1.5 * 1024 * 1024) {
 // Nếu chưa cấu hình CLOUDINARY_* trong .env → giữ nguyên base64 (không vỡ luồng).
 async function uploadImageToCloudinary(data, folder = "misc") {
   if (typeof data !== "string" || !data || data === "pending_upload") return data;
-  if (!data.startsWith("data:")) return data; // URL http(s) có sẵn → giữ nguyên
+  if (!data.startsWith("data:")) {
+    // Chỉ giữ nguyên URL ảnh thuộc Cloudinary của chính dự án (ảnh cũ khi sửa
+    // hồ sơ). Chuỗi ngoài khác bị trả rỗng — trước đây passthrough nguyên văn
+    // mọi URL khiến kẻ tấn công lưu được URL SSRF (169.254.169.254...) vào giấy
+    // tờ rồi kích hoạt server tự fetch khi admin xuất PDF hợp đồng.
+    try {
+      const u = new URL(data);
+      if (u.protocol === 'https:' && u.hostname === 'res.cloudinary.com') return data;
+    } catch (_) {}
+    return '';
+  }
   assertImageOnly(data, 20 * 1024 * 1024); // data URL → phải là ảnh thật (chặn PDF/file lạ)
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
   const apiKey    = process.env.CLOUDINARY_API_KEY;
@@ -13055,7 +13128,9 @@ async function uploadImageToCloudinary(data, folder = "misc") {
   }
   try {
     const timestamp = Math.floor(Date.now() / 1000);
-    const cdnFolder = "crabor_" + (folder || "misc");
+    // Folder do client/endpoint chuyển tiếp không được tự chế path trên Cloudinary
+    const safeFolder = /^[a-z0-9_-]{1,30}$/i.test(String(folder || '')) ? String(folder) : 'misc';
+    const cdnFolder = "crabor_" + safeFolder;
     const signature = crypto.createHash("sha1")
       .update("folder=" + cdnFolder + "&timestamp=" + timestamp + apiSecret)
       .digest("hex");
@@ -13427,7 +13502,7 @@ app.get("/api/products", async (req, res) => {
     if (category)  filter.category  = category;
     if (partnerId) filter.partnerId = partnerId;
     if (available !== "all") filter.available = available === "true";
-    if (q) filter.name = new RegExp(q, "i");
+    if (q) filter.name = new RegExp(escRe(q), "i");
 
     const [data, total] = await Promise.all([
       Product.find(filter).sort({ sold: -1 }).skip((page-1)*limit).limit(Number(limit)),
@@ -13957,7 +14032,7 @@ app.post("/api/shipper/pay-cash-fee", async (req, res) => {
     let payosUrl = null;
     if (method === "payos" && payOS) {
       try {
-        const orderCode = parseInt(Date.now().toString().slice(-9));
+        const orderCode = genPayosOrderCode();
         const link = await (payOS.createPaymentLink || payOS.paymentRequests?.create?.bind(payOS.paymentRequests))({
           orderCode,
           amount: feeDue,
@@ -17099,12 +17174,32 @@ try {
 // POST /api/payment/payos/create — Tạo link thanh toán PayOS
 app.post("/api/payment/payos/create", async (req, res) => {
   try {
-    const { orderId, amount, description, returnUrl, cancelUrl, items, buyerName, buyerPhone, buyerEmail } = req.body;
-    if (!orderId || !amount || !description)
+    await loadSessionFromHeader(req, res);
+    const { orderId, description, returnUrl, cancelUrl, buyerName, buyerPhone, buyerEmail } = req.body || {};
+    if (!orderId || !description)
       return res.status(400).json({ success: false, message: "Thiếu thông tin thanh toán" });
 
-    // orderCode phải là số nguyên dương
-    const orderCode = parseInt(Date.now().toString().slice(-9));
+    // Bắt buộc đăng nhập + đúng chủ đơn; amount tính từ DB phía server.
+    // Trước đây endpoint không auth và tin amount client gửi: trả 1.000đ
+    // thật qua PayOS vẫn được webhook xác nhận đủ toàn bộ đơn.
+    const uid = req.session?.userId;
+    const isAdminSess = !!req.session?.adminId;
+    if (!uid && !isAdminSess) return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
+    let found = null;
+    for (const MN of ['Order', 'LaundryOrder', 'CleaningOrder']) {
+      const M = mongoose.models[MN];
+      if (!M) continue;
+      found = await M.findOne({ orderId }).catch(() => null);
+      if (found) break;
+    }
+    if (!found) return res.status(404).json({ success: false, message: "Không tìm thấy đơn hàng" });
+    if (!isAdminSess && String(found.customerId || found.userId || '') !== String(uid))
+      return res.status(403).json({ success: false, message: "Đơn hàng không thuộc về bạn" });
+    const amount = Math.round(Number(found.finalTotal ?? found.total ?? found.estimatedTotal ?? 0)) || 0;
+    if (!(amount > 0)) return res.status(400).json({ success: false, message: "Không xác định được số tiền đơn hàng" });
+
+    // orderCode ngẫu nhiên khó đoán (genPayosOrderCode)
+    const orderCode = genPayosOrderCode();
 
     // Nếu PayOS chưa khởi tạo, fallback sang QR VietQR/SePay
     if (!payOS) {
@@ -17122,16 +17217,20 @@ app.post("/api/payment/payos/create", async (req, res) => {
       });
     }
 
+    // Items trên trang PayOS cũng lấy từ DB (đơn food có items sẵn); lệch tổng thì fallback 1 dòng = amount server
+    const dbItems = Array.isArray(found.items) ? found.items : [];
+    const serverItems = dbItems.filter(i => i && i.price != null).map(i => ({ name: String(i.name || 'Món').slice(0, 40), quantity: Math.max(1, Number(i.qty || i.quantity || 1)), price: Math.round(Number(i.price || 0)) }));
+    const itemsSum = serverItems.reduce((s, i) => s + i.price * i.quantity, 0);
+    const paymentItems = serverItems.length && itemsSum === amount ? serverItems : [{ name: (description || "Thanh toan").slice(0, 40), quantity: 1, price: amount }];
+
     const paymentData = {
       orderCode,
       amount:      Math.round(amount),
       description: (description || "").replace(/[^a-zA-Z0-9 ]/g,"").slice(0, 25) || "Thanh toan", // PayOS giới hạn 25 ký tự
       returnUrl:   returnUrl  || `${process.env.BASE_URL || "https://crabor.asia"}/payment/success?orderId=${orderId}`,
       cancelUrl:   cancelUrl  || `${process.env.BASE_URL || "https://crabor.asia"}/payment/cancel?orderId=${orderId}`,
-      // PayOS bắt buộc có items — fallback nếu client không gửi
-      items:       (Array.isArray(items) && items.length > 0)
-                    ? items
-                    : [{ name: (description || "Thanh toan").slice(0, 40), quantity: 1, price: Math.round(amount) }],
+      // Items tính từ DB phía server (không dùng items client gửi)
+      items:       paymentItems,
       ...(buyerName  && { buyerName }),
       ...(buyerPhone && { buyerPhone }),
       ...(buyerEmail && { buyerEmail }),
@@ -17184,6 +17283,20 @@ app.post("/api/payment/payos/create", async (req, res) => {
 // GET /api/payment/payos/:orderCode — Kiểm tra trạng thái thanh toán
 app.get("/api/payment/payos/:orderCode", async (req, res) => {
   try {
+    // Phải đăng nhập + đúng chủ đơn: trước đây không auth, biết orderCode là đọc/huỷ link của người khác
+    await loadSessionFromHeader(req, res);
+    const isAdminSess = !!req.session?.adminId;
+    if (!req.session?.userId && !req.session?.shipperId && !isAdminSess)
+      return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
+    if (!isAdminSess && req.session?.userId) {
+      let owned = false;
+      for (const MN of ['Order', 'LaundryOrder', 'CleaningOrder']) {
+        const M = mongoose.models[MN]; if (!M) continue;
+        const o = await M.findOne({ payosOrderCode: String(req.params.orderCode) }).select('customerId userId').lean().catch(() => null);
+        if (o) { owned = String(o.customerId || o.userId || '') === String(req.session.userId); break; }
+      }
+      if (!owned) return res.status(403).json({ success: false, message: "Không có quyền với link thanh toán này" });
+    }
     if (!payOS) return res.status(503).json({ success: false });
     // PayOS v2.x: getPaymentLinkInformation(orderCode)
     // PayOS v1.x: paymentRequests.getById({ id })
@@ -17206,6 +17319,19 @@ app.get("/api/payment/payos/:orderCode", async (req, res) => {
 // DELETE /api/payment/payos/:orderCode/cancel — Huỷ link thanh toán
 app.delete("/api/payment/payos/:orderCode/cancel", async (req, res) => {
   try {
+    await loadSessionFromHeader(req, res);
+    const isAdminSess = !!req.session?.adminId;
+    if (!req.session?.userId && !req.session?.shipperId && !isAdminSess)
+      return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
+    if (!isAdminSess && req.session?.userId) {
+      let owned = false;
+      for (const MN of ['Order', 'LaundryOrder', 'CleaningOrder']) {
+        const M = mongoose.models[MN]; if (!M) continue;
+        const o = await M.findOne({ payosOrderCode: String(req.params.orderCode) }).select('customerId userId').lean().catch(() => null);
+        if (o) { owned = String(o.customerId || o.userId || '') === String(req.session.userId); break; }
+      }
+      if (!owned) return res.status(403).json({ success: false, message: "Không có quyền với link thanh toán này" });
+    }
     if (!payOS) return res.status(503).json({ success: false });
     if (typeof payOS.cancelPaymentLink === 'function') {
       await payOS.cancelPaymentLink(req.params.orderCode);
@@ -17358,6 +17484,10 @@ app.post("/api/payment/payos/webhook", async (req, res) => {
     }
 
     const { orderCode, status, amount } = webhookData.data || webhookData;
+    // Đối chiếu số tiền đã trả với số tiền kỳ vọng của bản ghi — chữ ký đúng
+    // nhưng trả thiếu (vd link bị sửa amount lúc tạo) thì KHÔNG xác nhận.
+    const paidAmt = Number(amount) || 0;
+    const amtOk = (expected) => { const e = Number(expected) || 0; return e > 0 && paidAmt + 1000 >= e; };
 
     if (status === "PAID" || status === "00") {
       // Tìm order theo payosOrderCode
@@ -17368,7 +17498,7 @@ app.post("/api/payment/payos/webhook", async (req, res) => {
       let ftr = null;
       try { ftr = await FeaturedRequest.findOne({ payosOrderCode: String(orderCode), paymentStatus: { $in: ["unpaid","pending_review"] } }); } catch(_) {}
 
-      if (ftr) {
+      if (ftr && amtOk(ftr.amount)) {
         ftr.paymentStatus = "paid";
         ftr.paidAt = new Date();
         await ftr.save();
@@ -17381,7 +17511,7 @@ app.post("/api/payment/payos/webhook", async (req, res) => {
       const cashPay = await CashSettlementPayment.findOne({
         payosOrderCode: String(orderCode), status: "pending",
       }).catch(() => null);
-      if (cashPay && cashPay.status === "pending") {
+      if (cashPay && cashPay.status === "pending" && amtOk(cashPay.amount)) {
         const result = await applyCashPayment(cashPay.shipperId, cashPay.amount, "payos", cashPay.note, cashPay._id);
         global._io?.to(`shipper_${cashPay.shipperId}`).emit("cash_settlement_paid", {
           amount: cashPay.amount, message: `Đã nhận ${cashPay.amount.toLocaleString("vi-VN")}đ từ shipper chuyển về công ty!`,
@@ -17392,7 +17522,7 @@ app.post("/api/payment/payos/webhook", async (req, res) => {
         console.log(`[PayOS Webhook] Cash settlement ${cashPay.paymentId} PAID — ${cashPay.amount?.toLocaleString("vi-VN")}đ`);
       }
 
-      if (order && order.paymentStatus !== "paid") {
+      if (order && order.paymentStatus !== "paid" && amtOk(order.finalTotal ?? order.total)) {
         // PayOS da auto-xac-thuc (verify chu ky + PAID) -> AUTO DUYET, cong thang vao vi nhu SePay.
         // Truoc day chi tao queue pending (releaseAt null) nen phai cho admin duyet tay.
         await payosConfirmFoodOrder(order);
@@ -17404,7 +17534,7 @@ app.post("/api/payment/payos/webhook", async (req, res) => {
       try {
         const LaundryOrderM = mongoose.models.LaundryOrder;
         const lau = LaundryOrderM ? await LaundryOrderM.findOne({ payosOrderCode: String(orderCode) }).catch(() => null) : null;
-        if (lau && lau.paymentStatus !== "paid") {
+        if (lau && lau.paymentStatus !== "paid" && amtOk(lau.finalTotal ?? lau.estimatedTotal)) {
           await payosConfirmLaundryOrder(lau);
           console.log(`[PayOS Webhook] Laundry ${lau.orderId} PAID — ${amount?.toLocaleString("vi-VN")}đ`);
         }
@@ -17415,7 +17545,7 @@ app.post("/api/payment/payos/webhook", async (req, res) => {
       try {
         const CleaningOrderM = mongoose.models.CleaningOrder;
         const cln = CleaningOrderM ? await CleaningOrderM.findOne({ payosOrderCode: String(orderCode) }).catch(() => null) : null;
-        if (cln && cln.paymentStatus !== "paid") {
+        if (cln && cln.paymentStatus !== "paid" && amtOk(cln.finalTotal ?? cln.total)) {
           await payosConfirmCleaningOrder(cln);
           console.log(`[PayOS Webhook] Cleaning ${cln.orderId} PAID — ${amount?.toLocaleString("vi-VN")}đ`);
         }
@@ -17448,15 +17578,16 @@ setInterval(async () => {
         try {
           const st = await getPayosLinkPaid(c.payosOrderCode);
           if (!st.paid) continue;
+          const amtOkDb = (rec) => { const e = Number(rec.finalTotal ?? rec.total ?? rec.estimatedTotal) || 0; return e > 0 && (Number(st.amount) || 0) + 1000 >= e; };
           if (kind === "food") {
             const o = await Order.findOne({ orderId: c.orderId });
-            if (o && o.paymentStatus !== "paid") { await payosConfirmFoodOrder(o); fixed++; }
+            if (o && o.paymentStatus !== "paid" && amtOkDb(o)) { await payosConfirmFoodOrder(o); fixed++; }
           } else if (kind === "laundry") {
             const o = await mongoose.models.LaundryOrder.findOne({ orderId: c.orderId });
-            if (o && o.paymentStatus !== "paid") { await payosConfirmLaundryOrder(o); fixed++; }
+            if (o && o.paymentStatus !== "paid" && amtOkDb(o)) { await payosConfirmLaundryOrder(o); fixed++; }
           } else {
             const o = await mongoose.models.CleaningOrder.findOne({ orderId: c.orderId });
-            if (o && o.paymentStatus !== "paid") { await payosConfirmCleaningOrder(o); fixed++; }
+            if (o && o.paymentStatus !== "paid" && amtOkDb(o)) { await payosConfirmCleaningOrder(o); fixed++; }
           }
         } catch (e) { console.error("[PayOS sweep]", c.orderId, e.message); }
       }
@@ -17480,6 +17611,12 @@ setInterval(async () => {
 // thẳng ra trang web cho khách xem.
 app.get("/payment/success", (req, res) => {
   const { orderId, orderCode } = req.query;
+  // orderId/orderCode từ query: chỉ nhận định dạng mã hợp lệ rồi mới escape —
+  // trước đây chèn thẳng vào HTML + chuỗi JS (XSS qua link thanh toán tự chế).
+  const rawId = String(orderId || orderCode || '');
+  const safeId = /^[A-Za-z0-9-]{1,64}$/.test(rawId) ? rawId : '';
+  const escId = safeId.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const urlId = encodeURIComponent(safeId);
   res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Thanh toán thành công</title>
 <style>body{font-family:sans-serif;text-align:center;padding:60px;background:#fff5f4}
 .icon{font-size:80px}.title{font-size:28px;font-weight:900;color:#E8504A;margin:16px 0}
@@ -17487,15 +17624,19 @@ app.get("/payment/success", (req, res) => {
   background:#E8504A;color:#fff;border-radius:12px;text-decoration:none;font-weight:800;font-size:15px}</style></head>
   <body><div class="icon">✅</div>
   <div class="title">Thanh toán thành công!</div>
-  <div class="sub">Đơn hàng #${orderId || orderCode} đã được thanh toán.<br>Bạn có thể đóng trang này.</div>
-  <a href="craborcustomer://payment/success?orderId=${orderId}" class="btn">Quay về app →</a>
-  <script>setTimeout(()=>{window.location="craborcustomer://payment/success?orderId=${orderId}"},1000)</script>
+  <div class="sub">Đơn hàng #${escId} đã được thanh toán.<br>Bạn có thể đóng trang này.</div>
+  <a href="craborcustomer://payment/success?orderId=${urlId}" class="btn">Quay về app →</a>
+  <script>setTimeout(()=>{window.location="craborcustomer://payment/success?orderId=${urlId}"},1000)</script>
   </body></html>`);
 });
 
 // GET /payment/cancel — Trang redirect sau khi huỷ
 app.get("/payment/cancel", (req, res) => {
   const { orderId } = req.query;
+  const rawId = String(orderId || '');
+  const safeId = /^[A-Za-z0-9-]{1,64}$/.test(rawId) ? rawId : '';
+  const escId = safeId.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const urlId = encodeURIComponent(safeId);
   res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Thanh toán bị huỷ</title>
   <style>body{font-family:sans-serif;text-align:center;padding:60px;background:#fff5f5}
   .icon{font-size:80px}.title{font-size:28px;font-weight:900;color:#E8504A;margin:16px 0}
@@ -17503,8 +17644,8 @@ app.get("/payment/cancel", (req, res) => {
   background:#E8504A;color:#fff;border-radius:12px;text-decoration:none;font-weight:800;font-size:15px}</style></head>
   <body><div class="icon">❌</div>
   <div class="title">Thanh toán bị huỷ</div>
-  <div class="sub">Bạn đã huỷ giao dịch cho đơn #${orderId}.<br>Đơn hàng vẫn được giữ nguyên.</div>
-  <a href="craborcustomer://payment/cancel?orderId=${orderId}" class="btn">Quay về app →</a>
+  <div class="sub">Bạn đã huỷ giao dịch cho đơn #${escId}.<br>Đơn hàng vẫn được giữ nguyên.</div>
+  <a href="craborcustomer://payment/cancel?orderId=${urlId}" class="btn">Quay về app →</a>
   </body></html>`);
 });
 
@@ -17568,7 +17709,7 @@ app.get("/api/food-partners", async (req, res) => {
     const q = { status: "approved" };
     if (district) q.district = district;
     if (category) q.categories = category;
-    if (search) q.bizName = { $regex: search, $options: "i" };
+    if (search) q.bizName = { $regex: escRe(search), $options: "i" };
     const partners = await FoodPartner.find(q)
       .select("_id registerId bizName address district categories openTime closeTime avatar coverImage rating totalOrders description")
       .sort({ rating: -1, totalOrders: -1 })
@@ -17929,6 +18070,10 @@ app.get("/api/admin/transactions", adminAuth, async (req, res) => {
 // KHÔNG có key mặc định — key cũ 'crabor-admin-secret-2025' đã lộ nên bị vô hiệu
 // hoàn toàn (thiếu env = 401, fail closed). Dùng cho mọi endpoint /api/admin/*.
 function isAdminRequest(req) {
+  // Tài khoản viewer (role='viewer', kể cả đã có adminId) không bao giờ được
+  // coi là admin cho thao tác ghi — chỉ đọc. Lớp chặn ở guard viewer là chốt
+  // chính; đây là lớp dự phòng trong chính hàm xác thực.
+  if (req.session?.role === 'viewer' && !['GET', 'HEAD'].includes(req.method)) return false;
   // Preview chỉ-xem (đường dẫn bí mật): chỉ đọc, không ghi.
   if (req.session?.previewViewer && (req.method === 'GET' || req.method === 'HEAD')) return true;
   const validKey = process.env.ADMIN_SECRET_KEY || "";
@@ -18151,7 +18296,7 @@ app.get("/api/admin/shippers", adminAuth, async (req, res) => {
     if (status && status !== "all") filter.status = status;
     if (district && district !== "all") filter.district = district;
     if (q) filter.$or = [
-      { phone: new RegExp(q,"i") }, { fullName: new RegExp(q,"i") }, { registerId: new RegExp(q,"i") }
+      { phone: new RegExp(escRe(q),"i") }, { fullName: new RegExp(escRe(q),"i") }, { registerId: new RegExp(escRe(q),"i") }
     ];
     const [data, total] = await Promise.all([
       Shipper.find(filter).sort({ registeredAt: -1 }).skip((page-1)*limit).limit(Number(limit)),
@@ -18236,8 +18381,8 @@ app.get("/api/admin/partners", adminAuth, async (req, res) => {
     if (status && status !== "all") filter.status = status;
     if (district && district !== "all") filter.district = district;
     if (q) filter.$or = [
-      { phone: new RegExp(q,"i") }, { fullName: new RegExp(q,"i") },
-      { registerId: new RegExp(q,"i") }, { bizName: new RegExp(q,"i") }
+      { phone: new RegExp(escRe(q),"i") }, { fullName: new RegExp(escRe(q),"i") },
+      { registerId: new RegExp(escRe(q),"i") }, { bizName: new RegExp(escRe(q),"i") }
     ];
     const [data, total] = await Promise.all([
       Model.find(filter).sort({ registeredAt: -1 }).skip((page-1)*limit).limit(Number(limit)),
@@ -18260,9 +18405,9 @@ app.get("/api/admin/ride-drivers", adminAuth, async (req, res) => {
     if (district && district !== "all") filter.district = district;
     if (vehicleType && vehicleType !== "all") filter.vehicleType = vehicleType;
     if (q) filter.$or = [
-      { phone: new RegExp(q,"i") }, { firstName: new RegExp(q,"i") },
-      { lastName: new RegExp(q,"i") }, { registerId: new RegExp(q,"i") },
-      { vehiclePlate: new RegExp(q,"i") }
+      { phone: new RegExp(escRe(q),"i") }, { firstName: new RegExp(escRe(q),"i") },
+      { lastName: new RegExp(escRe(q),"i") }, { registerId: new RegExp(escRe(q),"i") },
+      { vehiclePlate: new RegExp(escRe(q),"i") }
     ];
     const [data, total] = await Promise.all([
       RideDriver.find(filter).sort({ createdAt: -1 }).skip((page-1)*limit).limit(Number(limit)),
@@ -18284,8 +18429,8 @@ app.get("/api/admin/registrations/search", adminAuth, async (req, res) => {
       if (status && status !== "all") f.status = status;
       if (district && district !== "all") f.district = district;
       if (q) f.$or = [
-        { phone: new RegExp(q,"i") }, { fullName: new RegExp(q,"i") },
-        { registerId: new RegExp(q,"i") }, { bizName: new RegExp(q,"i") }
+        { phone: new RegExp(escRe(q),"i") }, { fullName: new RegExp(escRe(q),"i") },
+        { registerId: new RegExp(escRe(q),"i") }, { bizName: new RegExp(escRe(q),"i") }
       ];
       return f;
     };
@@ -21707,7 +21852,7 @@ app.post("/api/shipper/cash-settlement/payos/create", async (req, res) => {
     const payAmount = Math.min(Math.round(Number(amount) || debt), debt);
     if (payAmount <= 0) return res.status(400).json({ success: false, message: "Không có khoản nào cần thanh toán" });
 
-    const orderCode = parseInt(Date.now().toString().slice(-9));
+    const orderCode = genPayosOrderCode();
     const description = "CRABOR CASH SETTLE";
     if (!payOS) return res.status(503).json({ success: false, message: "PayOS chưa cấu hình" });
     const paymentData = {
@@ -21878,9 +22023,9 @@ app.get("/api/admin/customers", adminAuth, async (req, res) => {
     const { q, page = 1, limit = 50 } = req.query;
     const filter = {};
     if (q) filter.$or = [
-      { phone: { $regex: q, $options: "i" } },
-      { fullName: { $regex: q, $options: "i" } },
-      { email: { $regex: q, $options: "i" } },
+      { phone: { $regex: escRe(q), $options: "i" } },
+      { fullName: { $regex: escRe(q), $options: "i" } },
+      { email: { $regex: escRe(q), $options: "i" } },
     ];
     const total = await User.countDocuments(filter);
     const users = await User.find(filter)
@@ -23385,7 +23530,7 @@ app.post("/api/partner/fee/prepare", async (req, res) => {
     const { amount } = req.body;
     if (!amount || amount <= 0) return res.status(400).json({ success: false, message: "Số tiền không hợp lệ" });
     // Generate PayOS order code
-    const orderCode = Date.now();
+    const orderCode = genPayosOrderCode();
     res.json({
       success: true,
       orderCode,
@@ -23609,7 +23754,7 @@ app.post("/api/wallet/topup/prepare", async (req, res) => {
     const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     // Nonce dùng CSPRNG — không dùng Math.random(). Xem secureChars().
     const nonce = secureChars(ALPHABET, 6);
-    const orderCode = Date.now();
+    const orderCode = genPayosOrderCode();
     const description = `CRTOPUP${uid}${nonce}`;
     const sePayRef = description;
     const qrUrl = sepayQrUrl(amt, sePayRef);

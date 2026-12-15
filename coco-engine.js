@@ -13,6 +13,10 @@
 const mongoose  = require('mongoose');
 const axios     = require('axios');
 const cheerio   = require('cheerio');
+const dns       = require('dns');
+const net       = require('net');
+const httpMod   = require('http');
+const httpsMod  = require('https');
 
 // ══════════════════════════════════════════════════════════════
 //  SCHEMAS — Não của Coco
@@ -224,33 +228,121 @@ function fillTemplate(template, vars = {}) {
 //  TOOLS — Coco có thể làm gì
 // ══════════════════════════════════════════════════════════════
 
+// ── SSRF guard cho webFetch ──────────────────────────────────────────────────
+// URL do người dùng/admin-paste cung cấp: phải phân giải DNS THẬT và chặn mọi
+// IP private/loopback/link-local/CGNAT/reserved (kể cả dạng mã hoá 2130706433,
+// 0x7f000001, ::ffff:127.0.0.1), kiểm tra lại từng redirect, và agent kết nối
+// cũng validate tại thời điểm connect (chống DNS-rebinding TOCTOU).
+function isPublicIp(ip) {
+  if (net.isIPv4(ip)) {
+    const p = ip.split('.').map(Number);
+    if (p[0] === 0 || p[0] === 127 || p[0] >= 224) return false;
+    if (p[0] === 10) return false;
+    if (p[0] === 172 && p[1] >= 16 && p[1] <= 31) return false;
+    if (p[0] === 192 && p[1] === 168) return false;
+    if (p[0] === 169 && p[1] === 254) return false;
+    if (p[0] === 100 && p[1] >= 64 && p[1] <= 127) return false; // CGNAT 100.64/10
+    if (p[0] === 192 && p[1] === 0 && p[2] === 0) return false;
+    if (p[0] === 198 && (p[1] === 18 || p[1] === 19)) return false;
+    if (p[0] === 198 && p[1] === 51 && p[2] === 100) return false;
+    if (p[0] === 203 && p[1] === 0 && p[2] === 113) return false;
+    if (p[0] === 240) return false;
+    return true;
+  }
+  if (net.isIPv6(ip)) {
+    const v = ip.toLowerCase();
+    if (v === '::1' || v === '::') return false;
+    if (v.startsWith('::ffff:')) {
+      const tail = v.slice(7);
+      if (net.isIPv4(tail)) return isPublicIp(tail);
+      const mm = v.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (mm) { const hi = parseInt(mm[1], 16), lo = parseInt(mm[2], 16); return isPublicIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`); }
+      return false;
+    }
+    const first = v.split(':')[0];
+    if (/^f[cd]/.test(first)) return false;      // fc00::/7 unique-local
+    if (/^fe[89ab]/.test(first)) return false;   // fe80::/10 link-local
+    if (/^ff/.test(first)) return false;         // multicast
+    if (/^2001:db8/.test(v)) return false;       // documentation
+    if (v.startsWith('::')) return false;        // unspecified/reserved đầu rỗng
+    return true;
+  }
+  return false;
+}
+
+async function assertPublicHost(hostname) {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (!isPublicIp(host)) throw new Error('Không cho phép địa chỉ IP nội bộ');
+    return;
+  }
+  const addrs = await dns.promises.lookup(host, { all: true });
+  if (!addrs.length) throw new Error('Không phân giải được hostname');
+  for (const a of addrs) {
+    if (!isPublicIp(a.address)) throw new Error('Hostname trỏ về địa chỉ nội bộ');
+  }
+}
+
+function ssrfSafeAgents() {
+  const lookup = (hostname, options, cb) => {
+    if (typeof options === 'function') { cb = options; options = {}; }
+    dns.lookup(hostname, { all: true, verbatim: true }, (err, addrs) => {
+      if (err) return cb(err);
+      for (const a of addrs) {
+        if (!isPublicIp(a.address)) return cb(new Error('Không cho phép địa chỉ nội bộ'));
+      }
+      if (options && options.all) return cb(null, addrs);
+      return cb(null, addrs[0].address, addrs[0].family);
+    });
+  };
+  return {
+    httpAgent: new httpMod.Agent({ lookup }),
+    httpsAgent: new httpsMod.Agent({ lookup }),
+  };
+}
+
 const CocoTools = {
 
   // Tool: đọc website và học
+  // SSRF hardening: validate DNS/IP đã phân giải (kể cả IP mã hoá dạng số/hex
+  // — dns.lookup chuẩn hoá trước khi so), kiểm lại từng redirect, trần 2MB,
+  // agent validate IP tại thời điểm connect (chống DNS rebinding).
   async webFetch(url) {
     try {
-      let parsed;
-      try { parsed = new URL(url); } catch (e) { return { success: false, error: 'URL không hợp lệ' }; }
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { success: false, error: 'Chỉ cho phép http/https' };
-      const host = parsed.hostname.toLowerCase();
-      if (host === 'localhost' || host === '127.0.0.1' || host === '0.0.0.0' || host === '::1' ||
-          /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-          host === '169.254.169.254') return { success: false, error: 'Không cho phép địa chỉ nội bộ' };
-      const r = await axios.get(url, {
-        timeout: 8000,
-        headers: { 'User-Agent': 'CRABOR-Coco/1.0' },
-      });
-      const $ = cheerio.load(r.data);
-      // Xóa script, style, nav
-      $('script,style,nav,footer,header,aside').remove();
-      const title = $('title').text().trim();
-      const h1    = $('h1').first().text().trim();
-      // Lấy text từ main content
-      const content = $('article,main,.content,body').first().text()
-        .replace(/\s+/g, ' ')
-        .trim()
-        .substring(0, 3000);
-      return { success: true, title, h1, content, url };
+      let current = String(url || '');
+      for (let hop = 0; hop <= 3; hop++) {
+        let parsed;
+        try { parsed = new URL(current); } catch (e) { return { success: false, error: 'URL không hợp lệ' }; }
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return { success: false, error: 'Chỉ cho phép http/https' };
+        try { await assertPublicHost(parsed.hostname); }
+        catch (e) { return { success: false, error: e.message }; }
+        const r = await axios.get(current, {
+          timeout: 8000,
+          maxRedirects: 0,
+          maxContentLength: 2 * 1024 * 1024,
+          maxBodyLength: 2 * 1024 * 1024,
+          responseType: 'text',
+          validateStatus: s => s < 400 || (s >= 300 && s < 400),
+          headers: { 'User-Agent': 'CRABOR-Coco/1.0' },
+          ...ssrfSafeAgents(),
+        });
+        if (r.status >= 300 && r.status < 400 && r.headers.location) {
+          current = new URL(r.headers.location, current).toString();
+          continue;
+        }
+        const $ = cheerio.load(r.data);
+        // Xóa script, style, nav
+        $('script,style,nav,footer,header,aside').remove();
+        const title = $('title').text().trim();
+        const h1    = $('h1').first().text().trim();
+        // Lấy text từ main content
+        const content = $('article,main,.content,body').first().text()
+          .replace(/\s+/g, ' ')
+          .trim()
+          .substring(0, 3000);
+        return { success: true, title, h1, content, url: current };
+      }
+      return { success: false, error: 'Quá nhiều redirect' };
     } catch (e) {
       return { success: false, error: e.message };
     }
