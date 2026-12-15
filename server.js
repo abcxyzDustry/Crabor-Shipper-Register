@@ -12018,6 +12018,38 @@ app.get("/api/shipper/me", async (req, res) => {
   }
 });
 
+// GET /api/shipper/contract-documents — ảnh giấy tờ Bên B đã nộp khi đăng ký
+// (bắt buộc ở form đăng ký shipper: CCCD 2 mặt, selfie, ảnh phương tiện,
+// giấy phép lái xe, giấy đăng ký xe) để màn hình ký kết hợp đồng hiển thị
+// làm bằng chứng kèm hồ sơ, ngay trên ô đồng ý. Endpoint riêng vì
+// /api/shipper/me cố ý cắt các giá trị data: (base64 nặng) khỏi documents.
+app.get("/api/shipper/contract-documents", async (req, res) => {
+  try {
+    await loadSessionFromHeader(req, res);
+    let shipper = null;
+    if (req.session?.shipperId) shipper = await Shipper.findById(req.session.shipperId);
+    else if (req.session?.userPhone) shipper = await Shipper.findOne({ phone: req.session.userPhone });
+    if (!shipper) return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
+    const DEFS = [
+      ['cccdFront', 'CCCD mặt trước'],
+      ['cccdBack', 'CCCD mặt sau'],
+      ['selfie', 'Ảnh selfie'],
+      ['vehicleImg', 'Ảnh phương tiện'],
+      ['driverLicense', 'Giấy phép lái xe'],
+      ['vehicleReg', 'Giấy đăng ký xe'],
+    ];
+    const documents = [];
+    for (const [key, label] of DEFS) {
+      const v = shipper.documents?.[key];
+      if (v && v !== 'pending_upload') documents.push({ key, label, url: v });
+    }
+    res.json({ success: true, plate: shipper.vehiclePlate || '', documents });
+  } catch (err) {
+    console.error('[ContractDocs] Error:', err.message);
+    res.status(500).json({ success: false, message: 'Loi server noi bo' });
+  }
+});
+
 // POST /api/shipper/terms-accept — Shipper đồng ý Điều khoản & Chính sách hợp đồng
 app.post("/api/shipper/terms-accept", async (req, res) => {
   try {
