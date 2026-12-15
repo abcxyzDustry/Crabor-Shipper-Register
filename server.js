@@ -930,7 +930,12 @@ app.use(session({
 // Tài khoản viewer (Bộ Công Thương) chỉ được đọc: chặn mọi request ghi
 // và tự động thu hồi phiên khi quá hạn 30 ngày. Phải đặt SAU session middleware.
 app.use(async (req, res, next) => {
-  const isViewerSession = req.session && (req.session.role === 'viewer' || req.session.previewViewer);
+  // Chỉ coi là phiên viewer khi chưa đăng nhập tài khoản thật nào: sau khi
+  // đăng nhập customer/shipper/partner/admin thật trên cùng trình duyệt, cờ
+  // preview còn sót trong phiên phải hết hiệu lực, nếu không mọi thao tác ghi
+  // sẽ bị chặn oan (kể cả khi phiên không được xoay vòng lúc đăng nhập).
+  const hasRealAccount = !!(req.session && (req.session.adminId || req.session.userId || req.session.shipperId || req.session.partnerId));
+  const isViewerSession = req.session && !hasRealAccount && (req.session.role === 'viewer' || req.session.previewViewer);
   if (!isViewerSession) return next();
   // Phiên preview (đường dẫn bí mật) phải đăng nhập được bằng tài khoản viewer
   // được cấp — cho qua đúng endpoint đăng nhập, mọi request ghi khác vẫn bị chặn dưới.
@@ -938,7 +943,14 @@ app.use(async (req, res, next) => {
   // Chat Coco (widget landing/app) không phải thao tác ghi nghiệp vụ — phiên
   // chỉ-xem vẫn chat được thay vì bị chặn 403 khiến widget báo lỗi kết nối.
   if (req.path === '/api/coco/chat' || req.path === '/api/coco/hotline') return next();
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method))
+  // Endpoint công khai (đăng nhập/đăng ký/OTP/tạo ticket hỗ trợ) vốn không cần
+  // phiên — ai trên mạng cũng gọi được. Chặn chúng theo cookie viewer chỉ làm
+  // hỏng trang đăng ký trên trình duyệt vừa xem preview (lỗi thực tế: vào
+  // /register khi đang mang cookie viewer là bị 403 ngay bước gửi mã OTP).
+  // Mọi thao tác ghi còn lại — đặc biệt vào khu vực quản trị — vẫn bị chặn.
+  const PUBLIC_WRITE_PREFIXES = ['/api/auth/', '/api/register/', '/api/shipper/register', '/api/partner/register', '/api/support'];
+  const isPublicWrite = PUBLIC_WRITE_PREFIXES.some(p => req.path === p || req.path.startsWith(p));
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !isPublicWrite)
     return res.status(403).json({ success: false, message: 'Tài khoản chỉ xem — không được thao tác' });
   // Phiên preview theo đường dẫn bí mật: không có tài khoản admin đứng sau,
   // quyền xem do chính token trên URL đảm bảo (xem route preview ở dưới).
