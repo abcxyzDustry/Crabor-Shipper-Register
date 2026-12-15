@@ -7152,6 +7152,37 @@ function genPayosOrderCode() {
   return Number(BigInt('0x' + crypto.randomBytes(6).toString('hex')));
 }
 
+// Giá cước xe tính PHÍA SERVER từ khoảng cách thật (OSRM giống app, fallback
+// haversine ×1.3) + biểu giá theo loại xe + surge giờ cao điểm — trước đây
+// fee do client tự khai nên đặt 1.000đ cũng qua.
+async function serverRideFare(vehicleType, fromLat, fromLng, toLat, toLng) {
+  const vt = String(vehicleType || 'bike').toLowerCase();
+  const conf = vt.includes('car') ? { rate: 15000, minFee: 30000 }
+    : vt.includes('eco') ? { rate: 3000, minFee: 10000 }
+    : { rate: 5000, minFee: 15000 };
+  const la1 = Number(fromLat), lo1 = Number(fromLng), la2 = Number(toLat), lo2 = Number(toLng);
+  let distKm = 0;
+  if ([la1, lo1, la2, lo2].every(Number.isFinite) && la1 && lo1 && la2 && lo2) {
+    try {
+      const osrm = await fetch(`https://router.project-osrm.org/route/v1/driving/${lo1},${la1};${lo2},${la2}?overview=false`, { signal: AbortSignal.timeout(5000) });
+      const oj = await osrm.json().catch(() => null);
+      const m = oj?.routes?.[0]?.distance;
+      if (Number.isFinite(m) && m > 0) distKm = m / 1000;
+    } catch (_) { /* fallback haversine bên dưới */ }
+    if (!distKm) {
+      const R = 6371;
+      const dLat = (la2 - la1) * Math.PI / 180;
+      const dLng = (lo2 - lo1) * Math.PI / 180;
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(la1 * Math.PI / 180) * Math.cos(la2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
+      distKm = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 1.3;
+    }
+  }
+  const h = new Date().getHours();
+  const surge = ((h >= 11 && h < 12) || (h >= 19 && h < 20)) ? 1.5 : 1.0;
+  const km = Math.max(distKm || 0, 1);
+  return Math.max(conf.minFee, Math.round(Math.round(km * conf.rate) * surge));
+}
+
 
 
 
@@ -13640,13 +13671,34 @@ app.post("/api/orders", async (req, res) => {
     const uid = req.session?.userId;
     if (!uid) return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
 
-    // Tính tổng
-    const total = (items || []).reduce((s, i) => s + i.price * i.qty, 0);
+    // Giá tính từ DB: tra từng món theo productId, bỏ qua price client gửi
+    let resolvedItems = Array.isArray(items) ? items : [];
+    let resolvedPartnerId = null;
+    if (resolvedItems.length) {
+      const out = [];
+      let sum = 0;
+      for (const it of resolvedItems) {
+        const pid = it._id || it.productId;
+        const prod = pid ? await Product.findById(pid).lean().catch(() => null) : null;
+        if (!prod || prod.available === false)
+          return res.status(400).json({ success: false, message: "Món không tồn tại hoặc đã hết hàng" });
+        if (resolvedPartnerId && String(prod.partnerId) !== String(resolvedPartnerId))
+          return res.status(400).json({ success: false, message: "Các món không cùng quán" });
+        resolvedPartnerId = prod.partnerId;
+        const qty = Math.min(99, Math.max(1, parseInt(it.qty || it.quantity || 1) || 1));
+        out.push({ productId: prod._id, name: prod.name, qty, price: prod.price });
+        sum += prod.price * qty;
+      }
+      resolvedItems = out;
+      var total = sum;
+    } else {
+      var total = 0;
+    }
     const shipFee = total >= 150000 ? 0 : 15000;
     const serviceFee = Math.round(total * 0.02);
 
     const order = await Order.create({
-      module, customerId: uid, items, address, district,
+      module, customerId: uid, items: resolvedItems, partnerId: resolvedPartnerId || undefined, address, district,
       addressLat: addressLat || null, addressLng: addressLng || null,
       partnerLat: partnerLat || null, partnerLng: partnerLng || null,
       partnerName: partnerName || null, partnerAddress: partnerAddress || null,
@@ -15098,7 +15150,15 @@ if (!serviceId || !address || !finalDate) {
       return res.status(403).json({ success: false, message: "Bạn đã hủy đơn quá 2 lần. Vui lòng dùng PayOS, SePay hoặc ví CRABOR.", cashBlocked: true });
     }
     // ── ÁP VOUCHER (trước đây bị bỏ qua → khách xem giảm giá nhưng không được trừ) ──
-    const servicePrice = Number(price) || 200000;
+    // Giá gói theo catalog cố định phía server (khớp app) — bỏ qua price client gửi
+    const CLEANING_CATALOG = {
+      basic:  { name: 'Dọn cơ bản', price: 200000, duration: '2-3 tiếng' },
+      medium: { name: 'Dọn tiêu chuẩn', price: 300000, duration: '3-4 tiếng' },
+      deep:   { name: 'Dọn toàn diện', price: 400000, duration: '4-6 tiếng' },
+    };
+    const svcDef = CLEANING_CATALOG[String(serviceId || '')];
+    if (!svcDef) return res.status(400).json({ success: false, message: "Gói dịch vụ không hợp lệ" });
+    const servicePrice = svcDef.price;
     const { discount: cleaningDiscount, applied: appliedVoucher } = await applyVoucher(voucherCode, { order: servicePrice, ship: 0 }, customerId, "cleaning");
     const finalPrice = Math.max(0, servicePrice - cleaningDiscount);
     if (typeof address !== 'string' || !address.trim()) {
@@ -15112,12 +15172,12 @@ if (!serviceId || !address || !finalDate) {
       addressLat: finalLat,
       addressLng: finalLng,
       serviceType: serviceId,
-      serviceName,
+      serviceName: svcDef.name,
       price: servicePrice,
       discount: cleaningDiscount,
       voucherCode,
       voucherDiscount: cleaningDiscount,
-      duration: duration || "2-3 tiếng",
+      duration: svcDef.duration,
       note,
       bookingDate: new Date(finalDate),
       bookingTime: finalTime,
@@ -16216,16 +16276,28 @@ app.post("/api/laundry/order", async (req, res) => {
       return res.status(400).json({ success: false, message: "Thiếu thông tin đặt đơn" });
 
     const user     = await User.findById(req.session.userId).select("fullName phone cashBlocked walletLocked");
-    const provider = await GiatLa.findById(providerId).select("bizName isAccepting lastLat lastLng");
+    const provider = await GiatLa.findById(providerId).select("bizName isAccepting lastLat lastLng packages pricePerKg");
     if (!provider) return res.status(404).json({ success: false, message: "Không tìm thấy cửa hàng" });
     if (!provider.isAccepting) return res.status(400).json({ success: false, message: "Cửa hàng đang tạm nghỉ" });
     if ((paymentMethod || "cash") === "cash" && user?.cashBlocked) {
       return res.status(403).json({ success: false, message: "Tiền mặt của bạn đã bị khóa vĩnh viễn do bùng đơn. Vui lòng dùng PayOS hoặc SePay.", cashBlocked: true });
     }
 
-    const kg           = estimatedKg || 2;
-    const price        = pricePerKg  || 30000;
-    const estimatedTotal = kg * price;
+    // Đơn giá từ gói của quán trong DB × hệ số turnaround phía server
+    // (5h ×1.3, 10h ×1.0, 24h ×0.8 — khớp app) — bỏ qua đơn giá client gửi.
+    const SURCHARGE = { '5h': 1.3, '10h': 1.0, '24h': 0.8 };
+    const defPkgs = [
+      { id: 'fast5', pricePerKg: provider.pricePerKg || 30000 },
+      { id: 'std10', pricePerKg: (provider.pricePerKg || 30000) * 0.8 },
+      { id: 'eco24', pricePerKg: (provider.pricePerKg || 30000) * 0.65 },
+      { id: 'dry',   pricePerKg: (provider.pricePerKg || 30000) * 2 },
+    ];
+    const pkgList = (provider.packages && provider.packages.length) ? provider.packages.filter(pk => pk.available !== false) : defPkgs;
+    const pkg = pkgList.find(pk => (packageId && (String(pk._id) === String(packageId) || String(pk.id) === String(packageId))) || (packageName && pk.name === packageName));
+    if (!pkg) return res.status(400).json({ success: false, message: "Gói giặt không hợp lệ" });
+    const kg = Math.min(50, Math.max(0.5, Number(estimatedKg) || 2));
+    const price = Math.round((Number(pkg.pricePerKg) || 30000) * (SURCHARGE[String(turnaround)] ?? 1.0));
+    const estimatedTotal = Math.round(kg * price);
     // Phí ship: 5000đ/km, tính từ địa chỉ khách đến partner
     const R = 6371;
     let distKm = 3; // default 3km nếu chưa có tọa độ partner
@@ -16251,7 +16323,7 @@ app.post("/api/laundry/order", async (req, res) => {
       customerPhone: receiverPhone || user?.phone,
       partnerName:   provider.bizName,
       pickupAddress, pickupLat, pickupLng,
-      packageId, packageName, turnaround,
+      packageId: pkg._id || pkg.id || packageId, packageName: pkg.name || packageName, turnaround,
       estimatedKg: kg, pricePerKg: price,
       estimatedTotal, shipFee, discount,
       finalTotal:  estimatedTotal + shipFee - discount,
@@ -19631,7 +19703,7 @@ app.post("/api/order", async (req, res) => {
     
     // Xử lý đơn ride
     if (fromAddress && toAddress) {
-      const total = shipFee || 30000;
+      const total = await serverRideFare(vehicleType, fromLat, fromLng, toLat, toLng);
       order = new Order({
         clientRequestId: dedupeKey || undefined,
         module: "ride",
@@ -19663,8 +19735,20 @@ app.post("/api/order", async (req, res) => {
         return res.status(400).json({ success: false, message: "Quán đang tạm dừng nhận đơn" });
       }
 
-      const total = items.reduce((s, i) => s + (i.price * (i.qty || i.quantity || 1)), 0);
-      const fShipFee = shipFee || 20000;
+      // Giá từ DB theo món của quán này — bỏ qua price client gửi
+      const resolvedItems = [];
+      let total = 0;
+      for (const i of (Array.isArray(items) ? items : [])) {
+        const pid = i._id || i.productId;
+        const prod = pid ? await Product.findById(pid).lean().catch(() => null) : null;
+        if (!prod || prod.available === false || String(prod.partnerId) !== String(partnerId))
+          return res.status(400).json({ success: false, message: "Món không thuộc quán hoặc đã hết hàng" });
+        const qty = Math.min(99, Math.max(1, parseInt(i.qty || i.quantity || 1) || 1));
+        resolvedItems.push({ productId: prod._id, name: prod.name, qty, price: prod.price });
+        total += prod.price * qty;
+      }
+      if (!resolvedItems.length) return res.status(400).json({ success: false, message: "Giỏ hàng trống" });
+      const fShipFee = total >= 150000 ? 0 : 20000;
       const serviceFee = Math.round(total * 0.05);
 
       // Validate voucher nếu có
@@ -19680,12 +19764,7 @@ app.post("/api/order", async (req, res) => {
         module: "food",
         customerId: req.session.userId,
         partnerId,
-        items: items.map(i => ({
-          productId: i._id || i.productId,
-          name: i.name,
-          qty: i.qty || i.quantity || 1,
-          price: i.price,
-        })),
+        items: resolvedItems,
         address,
         note,
         total,
@@ -20238,8 +20317,8 @@ app.post("/api/ride/book", async (req, res) => {
     if (!req.session.userId)
       return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
 
-    const { vehicleType, fromAddress, fromLat, fromLng, toAddress, toLat, toLng, fee, note, paymentMethod: ridePayMethod, voucherCode } = req.body;
-    if (!vehicleType || !fromAddress || !toAddress || !fee)
+    const { vehicleType, fromAddress, fromLat, fromLng, toAddress, toLat, toLng, note, paymentMethod: ridePayMethod, voucherCode } = req.body;
+    if (!vehicleType || !fromAddress || !toAddress)
       return res.status(400).json({ success: false, message: "Thiếu thông tin đặt xe" });
 
     const user = await User.findById(req.session.userId).select("fullName phone cashBlocked walletLocked");
@@ -20252,8 +20331,11 @@ app.post("/api/ride/book", async (req, res) => {
       return res.status(403).json({ success: false, message: "Ví CRABOR của bạn đã bị khóa vĩnh viễn do bùng đơn. Vui lòng dùng PayOS hoặc SePay.", walletLocked: true });
     }
 
+    // Cước tính phía server từ khoảng cách thật — bỏ qua fee client gửi
+    const serverFee = await serverRideFare(vehicleType, fromLat, fromLng, toLat, toLng);
+
     // Áp voucher (nếu có) — voucher giảm phí ship/giảm cước xe
-    const { discount: rideDiscount, applied: appliedVoucher } = await applyVoucher(voucherCode, { order: fee, ship: fee }, req.session.userId, "ride");
+    const { discount: rideDiscount, applied: appliedVoucher } = await applyVoucher(voucherCode, { order: serverFee, ship: serverFee }, req.session.userId, "ride");
 
     // Tạo ride order
     // (lưu cả fromAddress/toAddress chữ để dispatch generic + app hiển thị điểm đón)
@@ -20261,15 +20343,15 @@ app.post("/api/ride/book", async (req, res) => {
       module: "ride",
       customerId: req.session.userId,
       customerPhone: user?.phone || "",
-      items: [{ name: `Xe ${vehicleType} — ${fromAddress} → ${toAddress}`, qty: 1, price: fee }],
+      items: [{ name: `Xe ${vehicleType} — ${fromAddress} → ${toAddress}`, qty: 1, price: serverFee }],
       fromAddress, toAddress,
       address: toAddress,
       fromLat: parseFloat(fromLat) || null, fromLng: parseFloat(fromLng) || null,
       toLat: parseFloat(toLat) || null, toLng: parseFloat(toLng) || null,
       addressLat: parseFloat(toLat) || null, addressLng: parseFloat(toLng) || null,
-      total: fee,
+      total: serverFee,
       shipFee: 0,
-      serviceFee: Math.round(fee * 0.1),
+      serviceFee: Math.round(serverFee * 0.1),
       discount: rideDiscount,
       voucherCode,
       voucherDiscount: rideDiscount,
@@ -20282,7 +20364,7 @@ app.post("/api/ride/book", async (req, res) => {
 
     // WALLET: trừ tiền ví CRABOR ngay khi đặt xe
     if ((ridePayMethod || "cash") === "wallet") {
-      const amt = rideOrder.finalTotal ?? Math.max(0, fee + Math.round(fee * 0.1) - rideDiscount);
+      const amt = rideOrder.finalTotal ?? Math.max(0, serverFee + Math.round(serverFee * 0.1) - rideDiscount);
       const userDoc = await User.findById(req.session.userId).select("walletBalance walletLocked");
       if (userDoc?.walletLocked) {
         await Order.findByIdAndDelete(rideOrder._id);
@@ -20306,7 +20388,7 @@ app.post("/api/ride/book", async (req, res) => {
     let bnplRideMonth = null;
     let bnplRideAmount = 0;
     if (isBnplRide) {
-      bnplRideAmount = Math.max(0, rideOrder.finalTotal ?? (fee + Math.round(fee * 0.1) - (rideDiscount || 0)));
+      bnplRideAmount = Math.max(0, rideOrder.finalTotal ?? (serverFee + Math.round(serverFee * 0.1) - (rideDiscount || 0)));
       const bnplUser = await User.findById(req.session.userId).select("totalSpent isAdmin creditBnplEnabled trustScore cancelCount bnplOnTimePaid bnplActivationStatus bnplLimitLevel bnplLastReviewAt bnplLocked bnplLockedReason");
       if (bnplUser?.bnplLocked) {
         return res.status(403).json({
