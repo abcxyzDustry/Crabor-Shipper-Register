@@ -12233,6 +12233,31 @@ function sanitizeSignatureStrokes(raw) {
   return strokes.length ? strokes : null;
 }
 
+// Nhãn + thứ tự giấy tờ Bên B đã nộp (khớp form đăng ký/admin) để hiển thị
+// trong bản hợp đồng đã ký ở admin và PDF làm bằng chứng.
+const SIGNED_DOC_LABELS = {
+  cccdFront: 'CCCD mặt trước', cccdBack: 'CCCD mặt sau', selfie: 'Ảnh selfie',
+  vehicleImg: 'Ảnh phương tiện', shopFront: 'Ảnh mặt tiền', shopInside: 'Ảnh bên trong',
+  productSample: 'Ảnh hàng mẫu', importDoc: 'Giấy tờ nhập khẩu', licenseImg: 'Bằng lái xe',
+  driverLicense: 'Giấy phép lái xe', vehicleReg: 'Giấy đăng ký xe',
+  businessLicense: 'Giấy đăng ký kinh doanh', foodSafetyCert: 'Giấy chứng nhận ATTP',
+};
+const SIGNED_DOC_ORDER = ['cccdFront', 'cccdBack', 'selfie', 'vehicleImg', 'driverLicense', 'vehicleReg', 'shopFront', 'shopInside', 'productSample', 'importDoc', 'businessLicense', 'foodSafetyCert', 'licenseImg'];
+function buildSignedDocuments(doc) {
+  const docs = (doc && doc.documents) || {};
+  const out = [];
+  const seen = new Set();
+  for (const key of SIGNED_DOC_ORDER) {
+    const v = docs[key];
+    if (v && v !== 'pending_upload') { out.push({ key, label: SIGNED_DOC_LABELS[key] || key, url: v }); seen.add(key); }
+  }
+  for (const key of Object.keys(docs)) {
+    const v = docs[key];
+    if (!seen.has(key) && v && v !== 'pending_upload') out.push({ key, label: SIGNED_DOC_LABELS[key] || key, url: v });
+  }
+  return out;
+}
+
 // Tải + điền sẵn FULL hợp đồng đã ký (dùng chung cho xem JSON và xuất PDF):
 // toàn văn thỏa thuận ĐÚNG như màn hình ký kết trong app (điền từ snapshot
 // contractData lúc ký, thiếu mới rơi xuống dữ liệu hồ sơ hiện tại).
@@ -12289,6 +12314,8 @@ async function loadSignedContract(type, id) {
         signerName: doc.contractName || '', signedAt: doc.contractSignedAt || null,
         version: doc.contractVersion || '',
         signature: sanitizeSignatureStrokes(doc.contractSignature),
+        plate: doc.vehiclePlate || '',
+        documents: buildSignedDocuments(doc),
         agreement,
       },
     };
@@ -12372,6 +12399,33 @@ function buildSignedContractPdf(data, res) {
     }
     doc.moveDown(0.65);
   }
+  // Giấy tờ Bên B đã nộp (ảnh đính kèm hồ sơ ký kết) — lưới 2 cột phía trên chữ ký.
+  // Buffer ảnh được endpoint PDF nạp sẵn (data URI → buffer, URL → tải về);
+  // ảnh nào tải lỗi thì bỏ qua ảnh đó, không làm hỏng toàn bộ file.
+  const docImgs = (Array.isArray(data.documents) ? data.documents : []).filter(it => it && it.buffer);
+  if (docImgs.length || data.plate) {
+    if (doc.y > doc.page.height - doc.page.margins.bottom - 220) doc.addPage();
+    doc.moveDown(0.4);
+    doc.font(F.b).fontSize(12.5).fillColor('#000000').text('GIẤY TỜ BÊN B ĐÃ NỘP KÈM HỢP ĐỒNG', { align: 'center' });
+    if (data.plate) {
+      doc.font(F.r).fontSize(11.5).text(`Biển số xe: ${data.plate}`, { align: 'center' });
+    }
+    const colW2 = (contentW - 16) / 2;
+    const imgH = 140;
+    let gx = ml;
+    let gy = doc.y + 10;
+    let endY = gy;
+    for (const it of docImgs) {
+      if (gy + imgH + 26 > doc.page.height - doc.page.margins.bottom) { doc.addPage(); gx = ml; gy = doc.page.margins.top; }
+      try { doc.image(it.buffer, gx, gy, { width: colW2, height: imgH, fit: [colW2, imgH], align: 'center', valign: 'center' }); } catch (_) { /* ảnh hỏng thì bỏ qua */ }
+      doc.font(F.r).fontSize(10).fillColor('#444444').text(it.label, gx, gy + imgH + 4, { width: colW2, align: 'center' });
+      endY = gy + imgH + 26;
+      if (gx === ml) { gx = ml + colW2 + 16; } else { gx = ml; gy += imgH + 30; }
+    }
+    doc.y = endY + 6;
+    doc.moveDown(0.3);
+  }
+
   // Chữ ký hai bên — giữ chung một trang, tránh bị cắt ngang
   if (doc.y > doc.page.height - doc.page.margins.bottom - 250) doc.addPage();
   doc.moveDown(0.4);
@@ -12429,6 +12483,21 @@ app.get("/api/admin/contracts-signed/:type/:id/pdf", adminAuth, async (req, res)
   try {
     const r = await loadSignedContract(req.params.type, req.params.id);
     if (r.err) return res.status(r.err).json({ success: false, message: r.msg });
+    // Nạp buffer ảnh giấy tờ để nhúng vào PDF (data URI giải mã trực tiếp;
+    // URL thì tải về — tải lỗi/timeout thì bỏ qua ảnh đó, PDF vẫn xuất bình thường)
+    if (Array.isArray(r.data.documents)) {
+      for (const d of r.data.documents) {
+        try {
+          if (typeof d.url === 'string' && d.url.startsWith('data:')) {
+            const m = d.url.match(/^data:([^;,]+)?(;base64)?,([\s\S]*)$/);
+            if (m && m[2]) d.buffer = Buffer.from(m[3], 'base64');
+          } else if (typeof d.url === 'string' && /^https?:\/\//.test(d.url)) {
+            const ir = await fetch(d.url, { signal: AbortSignal.timeout(8000) });
+            if (ir.ok) d.buffer = Buffer.from(await ir.arrayBuffer());
+          }
+        } catch (_) { /* bỏ qua ảnh lỗi */ }
+      }
+    }
     const safeId = String(r.data.registerId || 'hop-dong').replace(/[^\w-]+/g, '') || 'hop-dong';
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="HopDong-${safeId}.pdf"`);

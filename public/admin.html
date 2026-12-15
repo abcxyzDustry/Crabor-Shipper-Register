@@ -3420,6 +3420,15 @@ async function viewContract(type, id) {
         + d.signature.map(path => '<polyline vector-effect="non-scaling-stroke" points="' + path.map(p => (Math.max(0, Math.min(1, Number(p[0]) || 0)) * 100).toFixed(1) + ',' + (Math.max(0, Math.min(1, Number(p[1]) || 0)) * 52).toFixed(1)).join(' ') + '"/>').join('')
         + '</g></svg>'
       : '';
+    // Ảnh giấy tờ Bên B đã nộp khi đăng ký — đính kèm ngay trên khu vực chữ ký
+    const docsHtml = ((Array.isArray(d.documents) && d.documents.length) || d.plate) ? `
+      <div style="margin-top:24px">
+        <div style="text-align:center;font-weight:700;font-size:.95rem;letter-spacing:.02em">GIẤY TỜ BÊN B ĐÃ NỘP KÈM HỢP ĐỒNG</div>
+        ${d.plate ? `<p style="text-align:center;margin:6px 0 0;font-size:.9rem">Biển số xe: <b>${esc(d.plate)}</b></p>` : ''}
+        <div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:12px">
+          ${(d.documents || []).map(x => `<div style="width:calc(50% - 7px)"><img src="${esc(x.url)}" alt="${esc(x.label)}" style="width:100%;height:170px;object-fit:cover;border:1px solid #ccc;border-radius:6px;display:block"/><div style="text-align:center;font-size:.8rem;color:#555;margin-top:4px">${esc(x.label)}</div></div>`).join('')}
+        </div>
+      </div>` : '';
     const rowsHtml = (d.agreement.sections || []).map(s => `<div style="margin-bottom:16px"><div style="font-weight:700;margin-bottom:6px;text-align:justify">${esc(s.title)}</div>${s.body.map(rr => rr[0] === 'li' ? `<p style="margin:3px 0 3px 18px;text-align:justify;text-indent:-14px">•&nbsp; ${esc(rr[1])}</p>` : `<p style="margin:4px 0;text-align:justify">${esc(rr[1])}</p>`).join('')}</div>`).join('');
     _contractHtml = `<div style="background:#fff;color:#141414;border:1px solid #bbb;padding:44px 52px;line-height:1.75;font-family:'Times New Roman',Georgia,serif;font-size:15px">
       <div style="text-align:center;margin-bottom:20px">
@@ -3431,6 +3440,7 @@ async function viewContract(type, id) {
       ${(d.agreement.head || []).map(h => `<p style="text-align:center;margin:2px 0;font-size:.92rem">${esc(h[1])}</p>`).join('')}
       <hr style="border:none;border-top:1px solid #141414;margin:18px 0">
       ${rowsHtml}
+      ${docsHtml}
       <div style="display:flex;gap:28px;margin-top:30px;flex-wrap:wrap">
         <div style="flex:1;min-width:240px;text-align:center">
           <div style="font-weight:700;text-transform:uppercase">Đại diện Bên A (CRABOR)</div>
