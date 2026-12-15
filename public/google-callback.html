@@ -15,7 +15,16 @@
     document.querySelector('h2').textContent = '⚠ Thiếu thông tin xác thực';
     return;
   }
-  const back = state + '#id_token=' + encodeURIComponent(idToken);
+  // Chỉ chuyển token tới scheme app đã đăng ký — state là dữ liệu từ URL,
+  // dùng thẳng làm đích chuyển hướng tương đương open-redirect/token leak.
+  const parts = String(state).split('|');
+  const target = parts[0];
+  const verifyState = parts[1] || '';
+  if (!/^crabor:\/\//i.test(target) && !/^exp:\/\//i.test(target) && !target.startsWith('https://auth.expo.io/')) {
+    document.querySelector('h2').textContent = '⚠ Điểm quay lại không hợp lệ';
+    return;
+  }
+  const back = target + '#id_token=' + encodeURIComponent(idToken) + (verifyState ? '&state=' + encodeURIComponent(verifyState) : '');
   setTimeout(() => { location.replace(back); }, 600);
   setTimeout(() => {
     const m = document.getElementById('manual');

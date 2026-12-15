@@ -129,24 +129,39 @@ function replaceEmojisInNode(node){
     let has=false;
     for(const em in EMOJI_MAP){ if(text.includes(em)){ has=true; break; } }
     if(!has) return;
-    let html = text;
-    // Replace longest emojis first
+    // Dựng DOM bằng text node + SVG tĩnh — TUYỆT ĐỐI không gán innerHTML từ
+    // textContent. Bản cũ dùng innerHTML nên biến mọi text đã esc() chứa emoji
+    // thành HTML chạy được (stored XSS toàn trang admin/register).
     const sorted = Object.keys(EMOJI_MAP).sort((a,b)=>b.length-a.length);
+    let parts = [text];
     for(const em of sorted){
-      if(html.includes(em)){
-        const name = EMOJI_MAP[em];
-        const svg = svgForGlyph(name, 18, 'currentColor');
-        html = html.split(em).join(svg);
+      const next = [];
+      for(const part of parts){
+        if(typeof part === 'string' && part.includes(em)){
+          const segs = part.split(em);
+          segs.forEach((seg, idx) => {
+            if(seg) next.push(seg);
+            if(idx < segs.length - 1) next.push({ glyph: EMOJI_MAP[em] });
+          });
+        } else next.push(part);
+      }
+      parts = next;
+    }
+    if(parts.length === 1 && typeof parts[0] === 'string') return;
+    const span = document.createElement('span');
+    span.style.display='inline-flex';
+    span.style.alignItems='center';
+    span.style.gap='2px';
+    for(const part of parts){
+      if(typeof part === 'string'){
+        span.appendChild(document.createTextNode(part));
+      } else {
+        const holder = document.createElement('span');
+        holder.innerHTML = svgForGlyph(part.glyph, 18, 'currentColor'); // markup SVG tĩnh từ map nội bộ
+        if(holder.firstChild) span.appendChild(holder.firstChild);
       }
     }
-    if(html!==text){
-      const span = document.createElement('span');
-      span.innerHTML = html;
-      span.style.display='inline-flex';
-      span.style.alignItems='center';
-      span.style.gap='2px';
-      node.parentNode.replaceChild(span, node);
-    }
+    node.parentNode.replaceChild(span, node);
   } else if(node.nodeType===1 && !['SCRIPT','STYLE','SVG','PATH','CIRCLE','RECT','LINE','POLYLINE','G'].includes(node.tagName)){
     for(let i=0;i<node.childNodes.length;i++){
       replaceEmojisInNode(node.childNodes[i]);

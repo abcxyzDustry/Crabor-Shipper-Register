@@ -209,7 +209,10 @@
 
   // ── Helpers ────────────────────────────────────────────
   function _formatText(txt) {
-    return txt
+    // Escape TRƯỚC khi áp markdown: reply AI/dữ liệu chèn vào không được
+    // thành HTML chạy trong trang của người xem.
+    const e = String(txt ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return e
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
       .replace(/\n/g, '<br>');
   }

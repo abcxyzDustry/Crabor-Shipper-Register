@@ -210,7 +210,8 @@ body::before {
   let lastReply = '';
 
   function fmt(txt) {
-    let t = String(txt || '');
+    // Escape trước khi áp markdown — reply AI không được chèn HTML thô vào trang agent
+    let t = String(txt || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     t = t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
     t = t.replace(/`(.+?)`/g, '<span style="font-family:var(--mono);color:#7fd0ff">$1</span>');
     return t;

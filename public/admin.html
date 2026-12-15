@@ -2212,6 +2212,12 @@ let _bannerUploadUrl = null;
 //   UTILITIES
 // ─────────────────────────────────────────────────────────────────────────────
 function esc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+// Escape cho ngữ cảnh JS string bên trong thuộc tính onclick="fn('...')":
+// trình duyệt decode entity TRƯỚC khi parse JS nên esc() một mình không đủ —
+// phải escape \ và ' ở tầng JS trước, rồi mới escape HTML.
+function escJs(s){ return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+// URL ảnh an toàn để đưa vào src/href: chỉ https: hoặc data:image/ — còn lại trả rỗng
+function safeImgUrl(u){ try { const x = String(u || ''); if (x.startsWith('data:image/')) return x; const p = new URL(x); return p.protocol === 'https:' ? x : ''; } catch (_) { return ''; } }
 function fmtDate(d){ try{ return new Date(d).toLocaleDateString('vi-VN'); }catch{ return ''; } }
 function fmtMoney(n){ return (Number(n)||0).toLocaleString('vi-VN')+'đ'; }
 async function apiFetch(url, method = 'GET', body, opts2) {
@@ -2290,8 +2296,8 @@ function showNotif(title, msg, color = 'coral') {
   div.innerHTML = `
     <div class="notif-ico">${color==='green'?'✅':color==='blue'?'🔵':'🔴'}</div>
     <div>
-      <div class="notif-title">${title}</div>
-      <div class="notif-msg">${msg}</div>
+      <div class="notif-title">${esc(title)}</div>
+      <div class="notif-msg">${esc(msg)}</div>
     </div>
     <button class="notif-close" onclick="this.parentElement.remove()">×</button>
   `;
@@ -2501,7 +2507,7 @@ function renderFeed(containerId, max) {
       <div class="feed-ico ${it.ico}">${({sp:'🛵',gl:'👕',gv:'🧹',cs:'🛍️',order:'📦',system:'⚙️'}[it.ico]||'•')}</div>
       <div class="feed-body">
         <div class="feed-title">${esc(it.title)}</div>
-        <div class="feed-meta">${it.meta || ''}</div>
+        <div class="feed-meta">${esc(it.meta || '')}</div>
       </div>
       <div class="feed-time">${it.time}</div>
     </div>
@@ -2578,7 +2584,7 @@ async function loadTable(type, page) {
         <td><span class="badge b-${s.status}">${statusText(s.status)}</span></td>
         <td style="font-family:var(--font-mono);color:var(--muted)">${fmtDate(s.registeredAt)}</td>
         <td><div style="display:flex;gap:6px;"><button class="act-btn" onclick="viewRecord('${s._id}','shipper')">Xem</button>
-        <button class="act-btn" onclick="viewShipperOrders('${s._id}','${esc(s.fullName||s.phone||'')}')" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button>
+        <button class="act-btn" onclick="viewShipperOrders('${s._id}','${escJs(s.fullName||s.phone||'')}')" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button>
         ${s.status==='pending'?`<button class="act-btn approve" onclick="quickStatus('${s._id}','shipper','approved')">✓ Duyệt</button>
         <button class="act-btn reject" onclick="quickStatus('${s._id}','shipper','rejected')">✗ Từ chối</button>`:''}
         ${(s.walletBalance||0)>0?`<button class="act-btn" onclick="clearBalance('shipper','${s._id}')" title="Số dư: ${fmtMoney(s.walletBalance)}">💱 Xoá ${fmtMoney(s.walletBalance)}</button>`:''}
@@ -2626,7 +2632,7 @@ async function loadTable(type, page) {
           <td><span class="badge b-${p.status}">${statusText(p.status)}</span></td>
           <td style="font-family:var(--font-mono);color:var(--muted)">${fmtDate(registeredAt)}</td>
           <td><div style="display:flex;gap:6px;"><button class="act-btn" onclick="viewRecord('${p._id}','${typeKey}')">Xem</button>
-          <button class="act-btn" onclick="viewPartnerOrders('${p._id}','${esc(p.bizName||p.fullName||'')}')" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button>
+          <button class="act-btn" onclick="viewPartnerOrders('${p._id}','${escJs(p.bizName||p.fullName||'')}')" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button>
           ${p.status==='pending'?`<button class="act-btn approve" onclick="quickStatus('${p._id}','${typeKey}','approved')">✓ Duyệt</button>
           <button class="act-btn reject" onclick="quickStatus('${p._id}','${typeKey}','rejected')">✗ Từ chối</button>`:''}
           ${(p.walletBalance||0)>0?`<button class="act-btn" onclick="clearBalance('partner','${p._id}','${typeKey}')" title="Số dư: ${fmtMoney(p.walletBalance)}">💱 Xoá ${fmtMoney(p.walletBalance)}</button>`:''}
@@ -2657,7 +2663,7 @@ async function loadOrders() {
         <td><span class="badge ${o.paymentStatus==='paid'?'b-active':'b-pending'}">${o.paymentStatus||'—'}</span></td>
         <td><span class="badge b-${o.status}">${statusText(o.status)}</span></td>
         <td style="font-family:var(--font-mono);color:var(--muted)">${fmtDate(o.createdAt)}</td>
-        <td><button class="act-btn" onclick="viewOrderDetail('${esc(o.orderId)}')">Chi tiết</button></td>
+        <td><button class="act-btn" onclick="viewOrderDetail('${escJs(o.orderId)}')">Chi tiết</button></td>
       </tr>`;
     }).join('') || emptyRow(9);
   } catch(e) { console.error(e); }
@@ -2719,8 +2725,8 @@ async function viewRecord(id, type) {
     food_partner: ['cccdFront','cccdBack','shopFront','shopInside','businessLicense','foodSafetyCert'],
   };
   const docEntries = Object.entries(docs).filter(([, v]) => v && typeof v === 'string' && (v.startsWith('http') || v.startsWith('data:')));
-  const _img = (url, lbl) => (url && typeof url === 'string' && (url.startsWith('http') || url.startsWith('data:')))
-    ? `<div style="text-align:center"><div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;font-weight:700">${lbl}</div><img src="${url}" alt="${lbl}" style="width:150px;height:100px;object-fit:cover;border-radius:10px;border:2px solid var(--border)"></div>` : '';
+  const _img = (url, lbl) => safeImgUrl(url)
+    ? `<div style="text-align:center"><div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;font-weight:700">${esc(lbl)}</div><img src="${esc(safeImgUrl(url))}" alt="${esc(lbl)}" style="width:150px;height:100px;object-fit:cover;border-radius:10px;border:2px solid var(--border)"></div>` : '';
   const avatarHtml = (_img(data.avatar, 'Ảnh đại diện') || _img(data.coverImage, 'Ảnh bìa'))
     ? `<div style="display:flex;gap:12px;margin-bottom:14px;flex-wrap:wrap">${_img(data.avatar, 'Ảnh đại diện')}${_img(data.coverImage, 'Ảnh bìa')}</div>` : '';
   document.getElementById('modalTitle').textContent = `Hồ sơ ${data.registerId||id}`;
@@ -2737,12 +2743,12 @@ async function viewRecord(id, type) {
           const keys = [...new Set([...(expectedDocs[type]||[]), ...Object.keys(docs)])];
           return keys.map(key => {
           const url = docs[key];
-          const valid = url && typeof url === 'string' && (url.startsWith('http') || url.startsWith('data:'));
+          const valid = safeImgUrl(url);
           const lbl = docLabels[key] || key;
           if (valid) {
-            return '<div style="text-align:center"><div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;font-weight:700">' + lbl + '</div><img src="' + url + '" alt="' + lbl + '" style="width:100%;height:110px;object-fit:cover;border-radius:10px;border:2px solid var(--border);cursor:pointer;transition:.2s" onmouseover="this.style.borderColor=\'var(--coral)\'" onmouseout="this.style.borderColor=\'var(--border)\'" onclick="openLb(\'' + url + '\',\'' + lbl + '\')"><button class="act-btn" style="margin-top:6px;font-size:.7rem;padding:4px 10px;width:100%" onclick="document.getElementById(\'upload_' + key + '\').click()">↻ Đổi ảnh</button><input type="file" accept="image/*" id="upload_' + key + '" style="display:none" onchange="adminUploadDoc(\'' + key + '\',this)"></div>';
+            return '<div style="text-align:center"><div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;font-weight:700">' + esc(lbl) + '</div><img src="' + esc(valid) + '" alt="' + esc(lbl) + '" style="width:100%;height:110px;object-fit:cover;border-radius:10px;border:2px solid var(--border);cursor:pointer;transition:.2s" onmouseover="this.style.borderColor=\'var(--coral)\'" onmouseout="this.style.borderColor=\'var(--border)\'" onclick="openLb(\'' + escJs(valid) + '\',\'' + escJs(lbl) + '\')"><button class="act-btn" style="margin-top:6px;font-size:.7rem;padding:4px 10px;width:100%" onclick="document.getElementById(\'upload_' + key + '\').click()">↻ Đổi ảnh</button><input type="file" accept="image/*" id="upload_' + key + '" style="display:none" onchange="adminUploadDoc(\'' + key + '\',this)"></div>';
           } else {
-            return '<div style="text-align:center"><div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;font-weight:700">' + lbl + '</div><div style="width:100%;height:110px;background:var(--bg3);border-radius:10px;align-items:center;justify-content:center;flex-direction:column;gap:4px;border:2px dashed var(--border);display:flex"><span style="font-size:1.5rem">🖼️</span><span style="font-size:.7rem;color:var(--muted)">Chưa có ảnh</span></div><button class="act-btn" style="margin-top:6px;font-size:.7rem;padding:4px 10px;width:100%" onclick="document.getElementById(\'upload_' + key + '\').click()">⬆ Upload ảnh</button><input type="file" accept="image/*" id="upload_' + key + '" style="display:none" onchange="adminUploadDoc(\'' + key + '\',this)"></div>';
+            return '<div style="text-align:center"><div style="font-size:.68rem;color:var(--muted);text-transform:uppercase;letter-spacing:1px;margin-bottom:6px;font-weight:700">' + esc(lbl) + '</div><div style="width:100%;height:110px;background:var(--bg3);border-radius:10px;align-items:center;justify-content:center;flex-direction:column;gap:4px;border:2px dashed var(--border);display:flex"><span style="font-size:1.5rem">🖼️</span><span style="font-size:.7rem;color:var(--muted)">Chưa có ảnh</span></div><button class="act-btn" style="margin-top:6px;font-size:.7rem;padding:4px 10px;width:100%" onclick="document.getElementById(\'upload_' + key + '\').click()">⬆ Upload ảnh</button><input type="file" accept="image/*" id="upload_' + key + '" style="display:none" onchange="adminUploadDoc(\'' + key + '\',this)"></div>';
           }
         }).join('');
       })()}
@@ -2910,7 +2916,7 @@ async function loadSales() {
       const countBadge = document.getElementById('salesCountBadge'); if (countBadge) countBadge.textContent = r.total || 0;
     }
     if (!r.data.length) { if(tbody) tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:30px;color:var(--muted)">Chưa có Sales nào</td></tr>'; return; }
-    if(tbody) tbody.innerHTML = r.data.map(a => `<tr><td><div style="font-weight:900;color:var(--cream)">${esc(a.fullName)}</div><div style="font-size:.73rem;color:var(--muted);font-family:var(--font-mono)">${esc(a.phone)}</div></td><td><span style="background:rgba(232,80,74,.15);color:var(--coral);border-radius:6px;padding:3px 10px;font-family:var(--font-mono);font-weight:900;font-size:.85rem;letter-spacing:1px">${esc(a.refCode)}</span></td><td><div style="font-weight:900">${a.referralTotal || 0}</div><div style="font-size:.72rem;color:var(--muted)">${a.referralEarned || 0} hoàn thành</div></td><td style="font-weight:900;color:var(--green)">${a.referralEarned || 0}</td><td style="font-weight:900;color:var(--yellow);font-family:var(--font-mono)">${(a.walletBalance||0).toLocaleString('vi-VN')}</td><td style="font-family:var(--font-mono);font-size:.82rem">${(a.totalEarned||0).toLocaleString('vi-VN')}</td><td><span class="status-pill ${a.status === 'active' ? 'approved' : 'rejected'}">${a.status === 'active' ? '🟢 Hoạt động' : '🔴 Khóa'}</span></td><td style="display:flex;gap:4px;flex-wrap:wrap"><button class="act-btn" onclick="viewSalesRefs('${a._id}','${esc(a.fullName)}','${esc(a.refCode)}')" style="font-size:.72rem;padding:4px 10px">📋 Refs</button><button class="act-btn ${a.status==='active'?'reject':''}" onclick="toggleSalesStatus('${a._id}','${a.status}')" style="font-size:.72rem;padding:4px 10px">${a.status==='active'?'🔒 Khóa':'🔓 Mở'}</button>${(a.walletBalance||0)>0?`<button class="act-btn" onclick="clearBalance('sales','${a._id}')" style="font-size:.72rem;padding:4px 10px" title="Số dư: ${fmtMoney(a.walletBalance)}">💱 Xoá</button>`:''}<button class="act-btn reject" onclick="deleteSales('${a._id}','${esc(a.fullName)}')" style="font-size:.72rem;padding:4px 8px">🗑️</button></td></tr>`).join('');
+    if(tbody) tbody.innerHTML = r.data.map(a => `<tr><td><div style="font-weight:900;color:var(--cream)">${esc(a.fullName)}</div><div style="font-size:.73rem;color:var(--muted);font-family:var(--font-mono)">${esc(a.phone)}</div></td><td><span style="background:rgba(232,80,74,.15);color:var(--coral);border-radius:6px;padding:3px 10px;font-family:var(--font-mono);font-weight:900;font-size:.85rem;letter-spacing:1px">${esc(a.refCode)}</span></td><td><div style="font-weight:900">${a.referralTotal || 0}</div><div style="font-size:.72rem;color:var(--muted)">${a.referralEarned || 0} hoàn thành</div></td><td style="font-weight:900;color:var(--green)">${a.referralEarned || 0}</td><td style="font-weight:900;color:var(--yellow);font-family:var(--font-mono)">${(a.walletBalance||0).toLocaleString('vi-VN')}</td><td style="font-family:var(--font-mono);font-size:.82rem">${(a.totalEarned||0).toLocaleString('vi-VN')}</td><td><span class="status-pill ${a.status === 'active' ? 'approved' : 'rejected'}">${a.status === 'active' ? '🟢 Hoạt động' : '🔴 Khóa'}</span></td><td style="display:flex;gap:4px;flex-wrap:wrap"><button class="act-btn" onclick="viewSalesRefs('${a._id}','${escJs(a.fullName)}','${escJs(a.refCode)}')" style="font-size:.72rem;padding:4px 10px">📋 Refs</button><button class="act-btn ${a.status==='active'?'reject':''}" onclick="toggleSalesStatus('${a._id}','${a.status}')" style="font-size:.72rem;padding:4px 10px">${a.status==='active'?'🔒 Khóa':'🔓 Mở'}</button>${(a.walletBalance||0)>0?`<button class="act-btn" onclick="clearBalance('sales','${a._id}')" style="font-size:.72rem;padding:4px 10px" title="Số dư: ${fmtMoney(a.walletBalance)}">💱 Xoá</button>`:''}<button class="act-btn reject" onclick="deleteSales('${a._id}','${escJs(a.fullName)}')" style="font-size:.72rem;padding:4px 8px">🗑️</button></td></tr>`).join('');
   } catch(e) { if(tbody) tbody.innerHTML = '<tr><td colspan="8" style="color:var(--coral);text-align:center;padding:20px">❌ ' + e.message + '</td></tr>'; }
 }
 
@@ -2927,7 +2933,7 @@ async function viewSalesRefs(salesId, name, refCode) {
     const typeLabel = { user:'👤 Khách', shipper:'🛵 Shipper', partner:'🏪 Đối tác' };
     const statLabel = { pending:'⏳ Chờ đơn', earned:'✅ Đã nhận' };
     const statColor = { pending:'#aaa', earned:'#27ae60' };
-    if(body) body.innerHTML = '<div style="display:flex;flex-direction:column;gap:8px">' + r.data.map(ref => `<div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px"><div style="font-size:1.3rem">${ref.targetType==='user'?'👤':ref.targetType==='shipper'?'🛵':'🏪'}</div><div style="flex:1"><div style="font-weight:900;font-size:.88rem;color:var(--cream)">${ref.targetName || ref.targetPhone}</div><div style="font-size:.72rem;color:var(--muted)">${typeLabel[ref.targetType]||ref.targetType} · ${new Date(ref.createdAt).toLocaleDateString('vi-VN')}</div></div><div style="text-align:right"><div style="font-weight:900;font-size:.82rem;color:${statColor[ref.status]||'#aaa'}">${statLabel[ref.status]||ref.status}</div>${ref.status==='earned'?`<div style="font-size:.72rem;color:var(--yellow);font-family:var(--font-mono)">+${(ref.amount||2000).toLocaleString('vi-VN')}đ</div>`:''}</div></div>`).join('') + '</div>';
+    if(body) body.innerHTML = '<div style="display:flex;flex-direction:column;gap:8px">' + r.data.map(ref => `<div style="background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px"><div style="font-size:1.3rem">${ref.targetType==='user'?'👤':ref.targetType==='shipper'?'🛵':'🏪'}</div><div style="flex:1"><div style="font-weight:900;font-size:.88rem;color:var(--cream)">${esc(ref.targetName || ref.targetPhone)}</div><div style="font-size:.72rem;color:var(--muted)">${typeLabel[ref.targetType]||ref.targetType} · ${new Date(ref.createdAt).toLocaleDateString('vi-VN')}</div></div><div style="text-align:right"><div style="font-weight:900;font-size:.82rem;color:${statColor[ref.status]||'#aaa'}">${statLabel[ref.status]||ref.status}</div>${ref.status==='earned'?`<div style="font-size:.72rem;color:var(--yellow);font-family:var(--font-mono)">+${(ref.amount||2000).toLocaleString('vi-VN')}đ</div>`:''}</div></div>`).join('') + '</div>';
   } catch(e) { if(body) body.innerHTML = '<div style="color:var(--coral);padding:20px">❌ ' + e.message + '</div>'; }
 }
 function closeSalesRefModal() { const modal = document.getElementById('salesRefModal'); if(modal) modal.style.display = 'none'; }
@@ -3017,7 +3023,7 @@ async function loadNoshow() {
     const badge = document.getElementById('noshowBadge');
     if (badge) { badge.style.display = r.pending ? '' : 'none'; badge.textContent = r.pending || 0; }
     if (!_noshowList.length) { tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:32px;color:var(--muted)">${status === 'pending' ? '✅ Không có khiếu nại nào chờ duyệt' : 'Không có dữ liệu'}</td></tr>`; return; }
-    const esc = (s) => String(s ?? '—').replace(/</g, '&lt;');
+    const esc = (s) => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     tbody.innerHTML = _noshowList.map(x => {
       const isPending = x.status === 'pending';
       const stBadge = isPending ? '<span class="badge b-pending">⏳ Chờ duyệt</span>' : x.status === 'approved' ? '<span class="badge b-approved">✅ Đã duyệt</span>' : '<span class="badge b-rejected">❌ Từ chối</span>';
@@ -3041,9 +3047,9 @@ async function loadNoshow() {
 function viewNoshow(id) {
   const x = _noshowList.find(v => String(v._id) === String(id));
   if (!x) return;
-  const esc = (s) => String(s ?? '—').replace(/</g, '&lt;');
+  const esc = (s) => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   document.getElementById('nsModalTitle').textContent = `KN ${x.reportId} — Đơn ${String(x.orderId || '').slice(-8)}`;
-  const imgs = (x.evidence || []).map((u, i) => { const su = String(u).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;'); return `<a href="${su}" target="_blank"><img src="${su}" style="width:100%;border-radius:12px;margin-bottom:10px" alt="Bằng chứng ${i+1}" /></a>`; }).join('') || '<p style="color:var(--muted)">Không có ảnh</p>';
+  const imgs = (x.evidence || []).map((u, i) => { const su = esc(safeImgUrl(u)); if (!su) return ''; return `<a href="${su}" target="_blank"><img src="${su}" style="width:100%;border-radius:12px;margin-bottom:10px" alt="Bằng chứng ${i+1}" /></a>`; }).join('') || '<p style="color:var(--muted)">Không có ảnh</p>';
   document.getElementById('nsModalBody').innerHTML = `
     <div class="detail-grid">
       <div class="detail-item"><label>Mã đơn</label><div class="val mono">${esc(x.orderId)}</div></div>
@@ -3130,7 +3136,7 @@ async function loadSosTickets() {
     const badge = document.getElementById('sosBadge');
     if (badge) { badge.style.display = pending ? '' : 'none'; badge.textContent = pending || 0; }
     if (!_sosList.length) { tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:32px;color:var(--muted)">${status === 'pending' ? '✅ Không có ticket SOS nào chờ xử lý' : 'Không có dữ liệu'}</td></tr>`; return; }
-    const esc = (s) => String(s ?? '—').replace(/</g, '&lt;');
+    const esc = (s) => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     tbody.innerHTML = _sosList.map(x => {
       const isPending = x.status === 'pending';
       const stBadge = isPending ? '<span class="badge b-pending">⏳ Chờ (tạm ngưng 1h)</span>' : x.status === 'approved' ? '<span class="badge b-approved">✅ Đã phán quyết</span>' : '<span class="badge b-rejected">❌ Từ chối</span>';
@@ -3158,9 +3164,9 @@ async function loadSosTickets() {
 function viewSos(id) {
   const x = _sosList.find(v => String(v._id) === String(id));
   if (!x) return;
-  const esc = (s) => String(s ?? '—').replace(/</g, '&lt;');
+  const esc = (s) => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   document.getElementById('sosModalTitle').textContent = `SOS ${x.reportId} — Đơn ${String(x.orderId || '').slice(-8)}`;
-  const imgs = (x.evidence || []).map((u, i) => { const su = String(u).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;'); return `<a href="${su}" target="_blank"><img src="${su}" style="width:100%;border-radius:12px;margin-bottom:10px" alt="Bằng chứng ${i+1}" /></a>`; }).join('') || '<p style="color:var(--muted)">Không có ảnh</p>';
+  const imgs = (x.evidence || []).map((u, i) => { const su = esc(safeImgUrl(u)); if (!su) return ''; return `<a href="${su}" target="_blank"><img src="${su}" style="width:100%;border-radius:12px;margin-bottom:10px" alt="Bằng chứng ${i+1}" /></a>`; }).join('') || '<p style="color:var(--muted)">Không có ảnh</p>';
   const pauseTxt = x.pausedUntil ? new Date(x.pausedUntil).toLocaleString('vi-VN') : '—';
   document.getElementById('sosModalBody').innerHTML = `
     <div class="detail-grid">
@@ -3261,21 +3267,21 @@ async function loadFeatured() {
     tbody.innerHTML = list.map(x => {
       const payBadge = x.paymentStatus === 'paid' ? '<span class="badge b-approved">✅ Đã nhận tiền</span>' : x.paymentStatus === 'pending_review' ? '<span class="badge b-pending">⏳ Chờ xác nhận</span>' : '<span class="badge b-rejected">❌ Chưa TT</span>';
       const statusBadge = x.status === 'pending' ? '<span class="badge b-pending">⏳ Chờ duyệt</span>' : x.status === 'approved' ? '<span class="badge b-approved">✅ Đã duyệt</span>' : '<span class="badge b-rejected">❌ Từ chối</span>';
-      const bannerHtml = x.bannerImage ? `<img src="${x.bannerImage}" style="width:80px;height:44px;border-radius:8px;object-fit:cover" />` : '<span style="color:#aaa">—</span>';
-      const bannerVHtml = x.bannerVertical ? `<img src="${x.bannerVertical}" style="width:44px;height:78px;border-radius:8px;object-fit:cover" />` : '<span style="color:#aaa">—</span>';
+      const bannerHtml = safeImgUrl(x.bannerImage) ? `<img src="${esc(safeImgUrl(x.bannerImage))}" style="width:80px;height:44px;border-radius:8px;object-fit:cover" />` : '<span style="color:#aaa">—</span>';
+      const bannerVHtml = safeImgUrl(x.bannerVertical) ? `<img src="${esc(safeImgUrl(x.bannerVertical))}" style="width:44px;height:78px;border-radius:8px;object-fit:cover" />` : '<span style="color:#aaa">—</span>';
       return `<tr>
-        <td><span style="font-family:var(--font-mono);font-size:.75rem;color:var(--coral)">${x.requestId||'—'}</span></td>
-        <td style="font-size:.82rem;font-weight:700">${x.partnerName||'—'}</td>
+        <td><span style="font-family:var(--font-mono);font-size:.75rem;color:var(--coral)">${esc(x.requestId||'—')}</span></td>
+        <td style="font-size:.82rem;font-weight:700">${esc(x.partnerName||'—')}</td>
         <td>${bannerHtml}</td>
         <td>${bannerVHtml}</td>
         <td>⏰ ${x.hours||0} giờ</td>
         <td><strong style="color:#FFD84D">${fmtMoney(x.amount)}</strong></td>
-        <td style="font-size:.78rem">${x.paymentMethod||'—'}</td>
+        <td style="font-size:.78rem">${esc(x.paymentMethod||'—')}</td>
         <td>${payBadge}</td>
         <td style="font-size:.75rem;color:#aaa">${fmtDate(x.createdAt)}</td>
         <td>${statusBadge}</td>
         <td style="display:flex;gap:4px;flex-wrap:wrap">
-          ${x.status === 'pending' ? `<button class="act-btn approve" onclick="approveFeatured('${x._id}')" style="font-size:.72rem;padding:4px 10px">✅ Duyệt</button><button class="act-btn reject" onclick="rejectFeatured('${x._id}')" style="font-size:.72rem;padding:4px 10px">❌ Từ chối</button>` : `<span style="font-size:.72rem;color:#aaa">${esc(x.adminNote||'—')}</span><button class="act-btn reject" onclick="deleteFeatured('${x._id}','${esc(x.requestId||'') }')" style="font-size:.72rem;padding:4px 8px" title="Xoá khỏi lịch sử">🗑️</button>`}
+          ${x.status === 'pending' ? `<button class="act-btn approve" onclick="approveFeatured('${x._id}')" style="font-size:.72rem;padding:4px 10px">✅ Duyệt</button><button class="act-btn reject" onclick="rejectFeatured('${x._id}')" style="font-size:.72rem;padding:4px 10px">❌ Từ chối</button>` : `<span style="font-size:.72rem;color:#aaa">${esc(x.adminNote||'—')}</span><button class="act-btn reject" onclick="deleteFeatured('${x._id}','${escJs(x.requestId||'') }')" style="font-size:.72rem;padding:4px 8px" title="Xoá khỏi lịch sử">🗑️</button>`}
         </td>
       </tr>`;
     }).join('');
@@ -3523,7 +3529,7 @@ async function loadCustomers() {
     const r = await apiFetch(url);
     if (!r.success) return;
     customerList = r.customers || [];
-    if(document.getElementById('userTbody')) document.getElementById('userTbody').innerHTML = customerList.map(u => `<tr><td style="font-weight:900;color:var(--coral)">${esc(u.phone)}</td><td>${esc(u.fullName || '<em style="color:#888">Chưa đặt tên</em>')}</td><td style="color:#aaa;font-size:.8rem">${esc(u.email || '—')}</td><td>${esc(u.district || '—')}</td><td style="text-align:center;font-weight:900">${u.totalOrders||0}</td><td style="font-weight:700">${fmtMoney(u.totalSpent||0)}</td><td style="color:#aaa;font-size:.78rem">${fmtDate(u.createdAt)}</td><td><span class="status-pill ${u.status==='active'?'status-ap':'status-rj'}">${u.status==='active'?'Hoạt động':'Bị khóa'}</span></td><td style="display:flex;gap:4px;flex-wrap:wrap"><button onclick="toggleCustStatus('${u._id}','${u.status}')" class="act-btn" style="font-size:.72rem;padding:4px 10px">${u.status==='active'?'🔒 Khóa':'🔓 Mở'}</button>${(u.walletBalance||0)>0?`<button onclick="clearBalance('user','${u._id}')" class="act-btn" style="font-size:.72rem;padding:4px 10px" title="Số dư: ${fmtMoney(u.walletBalance)}">💱 Xoá ${fmtMoney(u.walletBalance)}</button>`:''}<button onclick="viewCustomerOrders('${u._id}','${esc(u.phone)}')" class="act-btn" style="font-size:.72rem;padding:4px 10px" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button><button onclick="deleteCust('${u._id}','${esc(u.phone)}')" class="act-btn reject" style="font-size:.72rem;padding:4px 10px">🗑️</button></td></tr>`).join('') || emptyRow(9);
+    if(document.getElementById('userTbody')) document.getElementById('userTbody').innerHTML = customerList.map(u => `<tr><td style="font-weight:900;color:var(--coral)">${esc(u.phone)}</td><td>${esc(u.fullName || '<em style="color:#888">Chưa đặt tên</em>')}</td><td style="color:#aaa;font-size:.8rem">${esc(u.email || '—')}</td><td>${esc(u.district || '—')}</td><td style="text-align:center;font-weight:900">${u.totalOrders||0}</td><td style="font-weight:700">${fmtMoney(u.totalSpent||0)}</td><td style="color:#aaa;font-size:.78rem">${fmtDate(u.createdAt)}</td><td><span class="status-pill ${u.status==='active'?'status-ap':'status-rj'}">${u.status==='active'?'Hoạt động':'Bị khóa'}</span></td><td style="display:flex;gap:4px;flex-wrap:wrap"><button onclick="toggleCustStatus('${u._id}','${u.status}')" class="act-btn" style="font-size:.72rem;padding:4px 10px">${u.status==='active'?'🔒 Khóa':'🔓 Mở'}</button>${(u.walletBalance||0)>0?`<button onclick="clearBalance('user','${u._id}')" class="act-btn" style="font-size:.72rem;padding:4px 10px" title="Số dư: ${fmtMoney(u.walletBalance)}">💱 Xoá ${fmtMoney(u.walletBalance)}</button>`:''}<button onclick="viewCustomerOrders('${u._id}','${escJs(u.phone)}')" class="act-btn" style="font-size:.72rem;padding:4px 10px" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button><button onclick="deleteCust('${u._id}','${escJs(u.phone)}')" class="act-btn reject" style="font-size:.72rem;padding:4px 10px">🗑️</button></td></tr>`).join('') || emptyRow(9);
     if (document.getElementById('custTotal')) setText('custTotal', r.total || customerList.length);
     if (document.getElementById('custToday')) { const today = new Date(); today.setHours(0,0,0,0); const todayCount = customerList.filter(u => new Date(u.createdAt) >= today).length; setText('custToday', todayCount); }
     const withOrders = customerList.filter(u => (u.totalOrders||0) > 0).length;
@@ -3677,7 +3683,7 @@ async function loadSepayUnmatched() {
     const badge = document.getElementById('sepayUnmatchedBadge');
     if (badge) { badge.style.display = list.length ? '' : 'none'; badge.textContent = list.length; }
     if (!list.length) { tb.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--muted)">✅ Không có giao dịch nào chưa khớp</td></tr>'; return; }
-    const esc = (s) => String(s ?? '—').replace(/</g, '&lt;');
+    const esc = (s) => String(s ?? '—').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
     tb.innerHTML = list.map(x => {
       let note = esc(x.note || (x.handled ? 'Đã khớp' : 'Không rõ đơn (sai/thiếu nội dung)'));
@@ -3736,13 +3742,13 @@ async function loadTransactions(page = 1) {
     }
     const methodLabel = { cash:'Tiền mặt', momo:'MoMo', zalopay:'ZaloPay', bank:'Bank', payos:'PayOS', sepay:'SePay', bank_transfer:'Chuyển khoản', wallet:'Ví', vnpay:'VNPay' };
     t.innerHTML = r.data.map(x => `<tr>
-      <td><code style="color:#E8504A;font-size:.75rem">${x.id}</code></td>
-      <td>${x.type}</td>
-      <td>${x.user}</td>
+      <td><code style="color:#E8504A;font-size:.75rem">${esc(x.id)}</code></td>
+      <td>${esc(x.type)}</td>
+      <td>${esc(x.user)}</td>
       <td style="font-weight:800;color:${x.amount<0?'#dc3545':'#3aaa5c'}">${x.amount<0?'-':''}${fmtMoney(Math.abs(x.amount))}</td>
-      <td>${methodLabel[x.method] || x.method}</td>
-      <td>${x.module}</td>
-      <td><span class="status-pill ${x.status==='success'?'status-ap':x.status==='refund'?'status-rj':'status-pend'}">${x.statusLabel}</span></td>
+      <td>${esc(methodLabel[x.method] || x.method)}</td>
+      <td>${esc(x.module)}</td>
+      <td><span class="status-pill ${x.status==='success'?'status-ap':x.status==='refund'?'status-rj':'status-pend'}">${esc(x.statusLabel)}</span></td>
       <td style="font-size:.78rem;color:var(--muted)">${fmtDate(x.time)}</td>
     </tr>`).join('');
     // Pager
@@ -4450,8 +4456,8 @@ async function loadMenuItems(page = 1) {
   try {
     const r = await apiFetch(`/api/admin/menu-items?page=${page}&limit=50&q=${encodeURIComponent(q)}&violation=${encodeURIComponent(violation)}`);
     const rows = (r.data || []).map(i => {
-      const img = i.image ? `<img src="${i.image}" style="width:44px;height:44px;border-radius:8px;object-fit:cover" />` : '<span style="color:var(--muted)">🍽️</span>';
-      const flag = i.violationKeyword ? `<span style="color:#e74c3c;font-weight:800;font-size:.7rem">🚫 "${i.violationKeyword}"</span>` : '<span style="color:#3aaa5c;font-size:.72rem">✅ Hợp lệ</span>';
+      const img = safeImgUrl(i.image) ? `<img src="${esc(safeImgUrl(i.image))}" style="width:44px;height:44px;border-radius:8px;object-fit:cover" />` : '<span style="color:var(--muted)">🍽️</span>';
+      const flag = i.violationKeyword ? `<span style="color:#e74c3c;font-weight:800;font-size:.7rem">🚫 "${esc(i.violationKeyword)}"</span>` : '<span style="color:#3aaa5c;font-size:.72rem">✅ Hợp lệ</span>';
       const shopBlock = i.partner?.blocked
         ? `<span style="color:#e74c3c;font-weight:800;font-size:.7rem">⛔ Block — ${fmtDateTime(i.partner.blockedUntil)}</span>`
         : '<span style="color:var(--muted);font-size:.7rem">Bình thường</span>';
@@ -4460,7 +4466,7 @@ async function loadMenuItems(page = 1) {
         : '<span style="color:#e74c3c;font-weight:800">● Đã ẩn</span>';
       let actions;
       if (i.available) {
-        actions = `<button class="act-btn reject" onclick="blockMenuItem('${i._id}','${(i.name||'').replace(/'/g,"\\'")}')" style="font-size:.7rem;padding:4px 10px">🚫 Chặn</button>`;
+        actions = `<button class="act-btn reject" onclick="blockMenuItem('${i._id}','${escJs(i.name||'')}')" style="font-size:.7rem;padding:4px 10px">🚫 Chặn</button>`;
       } else {
         actions = `<button class="act-btn" onclick="unblockMenuItem('${i._id}')" style="font-size:.7rem;padding:4px 10px;background:#3aaa5c;color:#fff;border:none">▶️ Bật lại</button>`;
       }
@@ -4469,10 +4475,10 @@ async function loadMenuItems(page = 1) {
       }
       return `<tr>
         <td style="text-align:center">${img}</td>
-        <td><div style="font-weight:800;font-size:.8rem;color:var(--cream)">${i.name || '—'}</div>${i.description?`<div style="font-size:.68rem;color:var(--muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${i.description}</div>`:''}</td>
-        <td><div style="font-size:.78rem;font-weight:700">${i.partner?.bizName || '—'}</div><div style="font-size:.66rem;color:var(--muted)">${i.partner?.phone || ''}</div></td>
+        <td><div style="font-weight:800;font-size:.8rem;color:var(--cream)">${esc(i.name || '—')}</div>${i.description?`<div style="font-size:.68rem;color:var(--muted);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.description)}</div>`:''}</td>
+        <td><div style="font-size:.78rem;font-weight:700">${esc(i.partner?.bizName || '—')}</div><div style="font-size:.66rem;color:var(--muted)">${esc(i.partner?.phone || '')}</div></td>
         <td style="color:#FFD84D;font-weight:800">${fmtMoney(i.price)}</td>
-        <td style="font-size:.76rem">${i.category || '—'}</td>
+        <td style="font-size:.76rem">${esc(i.category || '—')}</td>
         <td style="font-size:.9rem;font-weight:800">${i.sold ?? 0}</td>
         <td>${flag}<div>${shopBlock}</div></td>
         <td>${avail}</td>
@@ -4527,7 +4533,7 @@ async function unblockPartner(pid) {
   } catch(e) { showNotif('Lỗi', e.message, 'coral'); }
 }
 
-function viewOrderDetail(orderId) { apiFetch('/api/admin/orders/' + orderId).then(function(data) { var o = data.order || data; var body = document.getElementById('modalBody'); var modal = document.getElementById('overlay'); if (!body || !modal) { alert('Chi tiet don: ' + orderId); return; } body.innerHTML = '<div style="line-height:2"><b>Ma don:</b> ' + (o._id || orderId) + '<br><b>Khach hang:</b> ' + (o.customerName || o.customer || '-') + '<br><b>SDT:</b> ' + (o.customerPhone || '-') + '<br><b>Dia chi:</b> ' + (o.deliveryAddress || '-') + '<br><b>Tong tien:</b> ' + fmtMoney(o.total || 0) + '<br><b>Trang thai:</b> ' + (o.status || '-') + '<br><b>Thoi gian:</b> ' + fmtDate(o.createdAt) + '</div>'; modal.classList.add('show'); }).catch(function(e) { showNotif('Loi', (e && e.message) || 'Khong tai duoc don', 'coral'); }); }
+function viewOrderDetail(orderId) { apiFetch('/api/admin/orders/' + orderId).then(function(data) { var o = data.order || data; var body = document.getElementById('modalBody'); var modal = document.getElementById('overlay'); if (!body || !modal) { alert('Chi tiet don: ' + orderId); return; } body.innerHTML = '<div style="line-height:2"><b>Ma don:</b> ' + esc(o._id || orderId) + '<br><b>Khach hang:</b> ' + esc(o.customerName || o.customer || '-') + '<br><b>SDT:</b> ' + esc(o.customerPhone || '-') + '<br><b>Dia chi:</b> ' + esc(o.deliveryAddress || '-') + '<br><b>Tong tien:</b> ' + fmtMoney(o.total || 0) + '<br><b>Trang thai:</b> ' + esc(o.status || '-') + '<br><b>Thoi gian:</b> ' + fmtDate(o.createdAt) + '</div>'; modal.classList.add('show'); }).catch(function(e) { showNotif('Loi', (e && e.message) || 'Khong tai duoc don', 'coral'); }); }
 
 // Settings functions
 function loadSettings() {
@@ -4553,16 +4559,16 @@ async function loadWithdraws() {
       : '<span style="color:#E8504A;font-weight:900">❌ Từ chối</span>';
     tb.innerHTML = list.map(w => `
       <tr>
-        <td>${typeLabel[w.ownerType] || w.ownerType}</td>
+        <td>${esc(typeLabel[w.ownerType] || w.ownerType)}</td>
         <td>
-          <div style="font-weight:800">${w.ownerName}</div>
-          <div style="font-size:.72rem;color:var(--muted)">${w.ownerPhone || ''}</div>
+          <div style="font-weight:800">${esc(w.ownerName)}</div>
+          <div style="font-size:.72rem;color:var(--muted)">${esc(w.ownerPhone || '')}</div>
           ${w.ownerBalance !== null && w.ownerBalance !== undefined ? `<div style="font-size:.72rem;color:var(--muted)">Số dư: ${fmtMoney(w.ownerBalance)}</div>` : ''}
         </td>
         <td style="font-weight:900;color:#FFD84D">${fmtMoney(w.amount)}</td>
-        <td>${w.bankName}</td>
-        <td style="font-family:var(--font-mono)">${w.accountNo}</td>
-        <td>${w.accountName}</td>
+        <td>${esc(w.bankName)}</td>
+        <td style="font-family:var(--font-mono)">${esc(w.accountNo)}</td>
+        <td>${esc(w.accountName)}</td>
         <td>${statusBadge(w.status)}</td>
         <td style="font-size:.78rem;color:var(--muted)">${fmtDate(w.createdAt)}</td>
         <td>
@@ -4802,7 +4808,7 @@ async function loadCreditUsers(page){
         <td><span class="status-pill ${u.status==='active'?'status-ap':'status-rj'}">${u.status==='active'?'Hoạt động':'Bị khóa'}</span></td>
         <td style="display:flex;gap:4px;flex-wrap:wrap">
           <button class="act-btn ${u.creditBnplEnabled?'reject':''}" onclick="toggleCredit('${u._id}','creditBnplEnabled',${!u.creditBnplEnabled})" style="font-size:.7rem;padding:4px 8px">${u.creditBnplEnabled?'🔒 Tắt BNPL':'💳 Kích BNPL'}</button>
-          <button class="act-btn" onclick="lockBnpl('${u._id}','${esc(u.fullName||'')}',${!!u.bnplLocked})" style="font-size:.7rem;padding:4px 8px;background:${u.bnplLocked?'#27ae60':'#e74c3c'};color:#fff;border-color:${u.bnplLocked?'#27ae60':'#e74c3c'}">${u.bnplLocked?'🔓 Mở khóa':'🔒 Khóa BNPL'}</button>
+          <button class="act-btn" onclick="lockBnpl('${u._id}','${escJs(u.fullName||'')}',${!!u.bnplLocked})" style="font-size:.7rem;padding:4px 8px;background:${u.bnplLocked?'#27ae60':'#e74c3c'};color:#fff;border-color:${u.bnplLocked?'#27ae60':'#e74c3c'}">${u.bnplLocked?'🔓 Mở khóa':'🔒 Khóa BNPL'}</button>
           <button class="act-btn ${u.creditLoanEnabled?'reject':''}" onclick="toggleCredit('${u._id}','creditLoanEnabled',${!u.creditLoanEnabled})" style="font-size:.7rem;padding:4px 8px">${u.creditLoanEnabled?'🔒 Tắt Vay':'🏦 Kích Vay'}</button>
           <button class="act-btn" onclick="viewCreditProfile('${u._id}')" style="font-size:.7rem;padding:4px 8px;background:#6c63ff;color:#fff;border-color:#6c63ff">👁️ Hồ sơ</button>
         </td>
@@ -4896,13 +4902,13 @@ async function viewCreditProfile(userId){
         ].map(item=> `
           <div style="background:rgba(255,255,255,.05);border-radius:12px;padding:8px;text-align:center">
             <div style="font-size:.75rem;font-weight:800;color:var(--muted);margin-bottom:6px">${item.label}</div>
-            ${item.url?`<img src="${item.url}" onclick="openLb('${item.url}','${item.label}')" style="width:100%;height:160px;object-fit:cover;border-radius:8px;cursor:pointer;border:1px solid var(--border)" />`:'<div style="height:160px;display:flex;align-items:center;justify-content:center;color:var(--muted);border:1px dashed var(--border);border-radius:8px">Chưa có</div>'}
+            ${safeImgUrl(item.url)?`<img src="${esc(safeImgUrl(item.url))}" onclick="openLb('${escJs(safeImgUrl(item.url))}','${escJs(item.label)}')" style="width:100%;height:160px;object-fit:cover;border-radius:8px;cursor:pointer;border:1px solid var(--border)" />`:'<div style="height:160px;display:flex;align-items:center;justify-content:center;color:var(--muted);border:1px dashed var(--border);border-radius:8px">Chưa có</div>'}
           </div>
         `).join('')}
       </div>
       <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
         <button class="act-btn" onclick="closeCreditProfile()" style="padding:8px 16px">Đóng</button>
-        <button class="act-btn approve" onclick="closeCreditProfile(); document.getElementById('creditSearch').value='${esc(u.phone||'')}'; loadCreditUsers();" style="padding:8px 16px">🔍 Xem trong danh sách</button>
+        <button class="act-btn approve" onclick="closeCreditProfile(); document.getElementById('creditSearch').value='${escJs(u.phone||'')}'; loadCreditUsers();" style="padding:8px 16px">🔍 Xem trong danh sách</button>
       </div>
     `;
   }catch(e){

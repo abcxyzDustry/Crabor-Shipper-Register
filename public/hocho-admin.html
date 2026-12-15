@@ -493,9 +493,9 @@ function buildPartnersTable(data, showApprove) {
       <tbody>
         ${data.map(p => `
           <tr>
-            <td><div style="font-weight:900">${p.full_name}</div><div style="font-size:.75rem;color:var(--muted)">${p.register_id||''}</div></td>
-            <td class="mono">${p.phone||p.email||''}</td>
-            <td style="max-width:160px;font-size:.8rem">${p.university||''}</td>
+            <td><div style="font-weight:900">${esc(p.full_name)}</div><div style="font-size:.75rem;color:var(--muted)">${esc(p.register_id||'')}</div></td>
+            <td class="mono">${esc(p.phone||p.email||'')}</td>
+            <td style="max-width:160px;font-size:.8rem">${esc(p.university||'')}</td>
             <td><span class="badge badge-${p.status}">${statusLabel(p.status)}</span></td>
             <td><span class="badge badge-${p.payment_status}">${payLabel(p.payment_status)}</span></td>
             <td>${p.rating||5}</td>
@@ -504,8 +504,8 @@ function buildPartnersTable(data, showApprove) {
             <td style="color:var(--lime);font-weight:900">${fmtMoney(p.balance||0)}</td>
             ${showApprove ? `
               <td style="display:flex;gap:6px;flex-wrap:wrap">
-                <button class="btn-approve" onclick="approvePartner('${p._id}','${p.full_name}')">✓ Duyệt</button>
-                <button class="btn-reject" onclick="rejectPartner('${p._id}','${p.full_name}')">✗ Từ chối</button>
+                <button class="btn-approve" onclick="approvePartner('${p._id}','${escJs(p.full_name)}')">✓ Duyệt</button>
+                <button class="btn-reject" onclick="rejectPartner('${p._id}','${escJs(p.full_name)}')">✗ Từ chối</button>
               </td>` : ''}
           </tr>`).join('')}
       </tbody>
@@ -623,13 +623,13 @@ async function loadPayments() {
             <tr>
               <td style="font-weight:900">${esc(p.full_name)}</td>
               <td class="mono">${esc(p.phone||'')}</td>
-              <td class="mono">${p.register_id||''}</td>
+              <td class="mono">${esc(p.register_id||'')}</td>
               <td><span class="badge badge-${p.payment_status}">${payLabel(p.payment_status)}</span></td>
               <td style="color:var(--lime);font-weight:900">200.000đ</td>
               <td style="font-size:.78rem;color:var(--muted)">${fmtDate(p.createdAt)}</td>
               <td>
                 ${p.payment_status !== 'paid'
-                  ? `<button class="btn-confirm" onclick="confirmPayment('${p._id}','${esc(p.full_name)}')">✓ Xác nhận đã nhận tiền</button>`
+                  ? `<button class="btn-confirm" onclick="confirmPayment('${p._id}','${escJs(p.full_name)}')">✓ Xác nhận đã nhận tiền</button>`
                   : '<span style="color:var(--lime);font-size:.8rem">✅ Đã xác nhận</span>'}
               </td>
             </tr>`).join('')}
@@ -664,8 +664,8 @@ async function loadEarnings() {
           ${d.data.map(o => `
             <tr>
               <td class="mono">${esc(o.order_code||'')}</td>
-              <td style="font-weight:900">${o.partner_id?.full_name||'—'}</td>
-              <td class="mono">${o.partner_id?.phone||''}</td>
+              <td style="font-weight:900">${esc(o.partner_id?.full_name||'—')}</td>
+              <td class="mono">${esc(o.partner_id?.phone||'')}</td>
               <td style="color:var(--lime);font-weight:900">${fmtMoney(o.partner_earning)}</td>
               <td style="font-size:.78rem;color:var(--muted)">${fmtDate(o.completed_at)}</td>
               <td><button class="btn-approve" onclick="approveEarning('${o._id}')">✓ Duyệt</button></td>
@@ -735,6 +735,8 @@ function fmtDate(d) { if(!d) return '—'; return new Date(d).toLocaleDateString
 // thoại, tin nhắn… đến từ người dùng và server KHÔNG lọc HTML (server.js:471
 // chỉ chặn NoSQL injection). Thiếu nó là stored XSS trong trang quản trị.
 function esc(s){ return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+// Escape cho chuỗi JS trong onclick="fn('...')" (entity bị decode trước khi parse JS)
+function escJs(s){ return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function statusLabel(s) {
   return {pending_payment:'⏳ Chờ TT', pending_approval:'🔄 Chờ duyệt', active:'✅ Active', rejected:'❌ Từ chối', suspended:'⛔ Tạm khoá'}[s] || s;
 }
@@ -786,9 +788,9 @@ async function loadWithdrawals(status) {
                 <td style="font-size:.78rem;color:var(--muted)">${fmtDate(w.createdAt)}</td>
                 <td style="display:flex;gap:6px;flex-wrap:wrap">
                   ${w.status === 'pending' ? `
-                    <button class="btn-approve" onclick="approveWithdrawal('${w._id}','${esc(w.partner_name)}','${w.amount}')">✓ Duyệt</button>
-                    <button class="btn-reject"  onclick="rejectWithdrawal('${w._id}','${esc(w.partner_name)}')">✗ Từ chối</button>
-                  ` : `<span style="color:var(--muted);font-size:.78rem">${w.admin_note||'—'}</span>`}
+                    <button class="btn-approve" onclick="approveWithdrawal('${w._id}','${escJs(w.partner_name)}','${w.amount}')">✓ Duyệt</button>
+                    <button class="btn-reject"  onclick="rejectWithdrawal('${w._id}','${escJs(w.partner_name)}')">✗ Từ chối</button>
+                  ` : `<span style="color:var(--muted);font-size:.78rem">${esc(w.admin_note||'—')}</span>`}
                 </td>
               </tr>`).join('')}
           </tbody>

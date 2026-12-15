@@ -297,11 +297,14 @@ function render(me, levels) {
       <div class="tier-ico">${t.icon}</div>
       <div>
         <div class="tier-name" style="color:${t.color}">${t.name}${t.min ? ' <span style="font-size:.62rem;color:rgba(245,240,220,.4);font-weight:800">từ ' + t.min.toLocaleString('vi-VN') + ' điểm</span>' : ''}</div>
-        <div class="tier-perks">${t.perks.join(' · ')}</div>
+        <div class="tier-perks">${escP((t.perks || []).join(' · '))}</div>
       </div>
       ${isCur ? '<div class="tier-badge">HIỆN TẠI</div>' : ''}
     </div>`;
   }).join('');
+
+  function escP(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+  function escJsP(s) { return String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
   const levelHtml = (levels || []).map((lv, i) => {
     const can = pts >= lv.pts;
@@ -309,11 +312,11 @@ function render(me, levels) {
     return `<div class="level">
       <div class="level-ico">${ico[i] || '🎟️'}</div>
       <div>
-        <div class="level-title">${lv.title}</div>
-        <div class="level-desc">${lv.desc}</div>
+        <div class="level-title">${escP(lv.title)}</div>
+        <div class="level-desc">${escP(lv.desc)}</div>
         <div class="level-pts">${lv.pts.toLocaleString('vi-VN')} điểm</div>
       </div>
-      <button class="level-btn" ${can ? '' : 'disabled'} onclick="redeem(${lv.pts}, '${lv.title.replace(/'/g, "\\'")}')">${can ? 'Đổi ngay' : 'Chưa đủ'}</button>
+      <button class="level-btn" ${can ? '' : 'disabled'} onclick="redeem(${lv.pts}, '${escJsP(lv.title)}')">${can ? 'Đổi ngay' : 'Chưa đủ'}</button>
     </div>`;
   }).join('');
 

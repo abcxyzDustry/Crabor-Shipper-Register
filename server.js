@@ -1087,7 +1087,12 @@ function requireApp(req, res, next) {
   // CHỈ nhận header (app desktop tự gắn) — không nhận ?app= qua URL để key
   // không lọt vào history/log/referer trình duyệt.
   const got = (req.headers["x-app-key"] || "").toString();
-  if (!safeSecretEqual(got, key)) {
+  // VIEWER_APP_KEY: khóa riêng cho app viewer gửi Bộ Công Thương — qua được lớp
+  // app-key để tải trang viewer, nhưng adminAuth vẫn đòi phiên admin/x-admin-key
+  // thật cho dữ liệu nên khóa này tự nó không mở được quyền quản trị.
+  const viewerKey = process.env.VIEWER_APP_KEY || "";
+  const okKey = safeSecretEqual(got, key) || (!!viewerKey && safeSecretEqual(got, viewerKey));
+  if (!okKey) {
     return res.status(403).json({ success: false, error: "Invalid app key - admin desktop only" });
   }
   next();
@@ -1098,7 +1103,11 @@ const ADMIN_APP_KEY = process.env.ADMIN_APP_KEY || "";
 // Đăng ký guard cả khi thiếu key nhưng đang production: trước đây `if (ADMIN_APP_KEY)`
 // khiến thiếu biến môi trường là KHÔNG có guard nào, /admin.html được serve tự do.
 if (ADMIN_APP_KEY || IS_PROD) {
-  const hasAppHeader = (req) => !!ADMIN_APP_KEY && safeSecretEqual((req.headers["x-app-key"] || "").toString(), ADMIN_APP_KEY);
+  const VIEWER_APP_KEY = process.env.VIEWER_APP_KEY || "";
+  const hasAppHeader = (req) => {
+    const got = (req.headers["x-app-key"] || "").toString();
+    return (!!ADMIN_APP_KEY && safeSecretEqual(got, ADMIN_APP_KEY)) || (!!VIEWER_APP_KEY && safeSecretEqual(got, VIEWER_APP_KEY));
+  };
   app.get("/admin.html", (req, res) => {
     if (!hasAppHeader(req)) return res.status(403).type("html").send("Blocked: admin access requires the desktop app.");
     const html = fs.readFileSync(path.join(__dirname, "public", "admin.html"), "utf8");
@@ -1414,7 +1423,8 @@ io.on("connection", (socket) => {
       const key = process.env.ADMIN_APP_KEY || "";
       const a = socket.data?.auth;
       const appKey = (socket.handshake && socket.handshake.auth && socket.handshake.auth.appKey) || "";
-      const okByKey = !!key && safeSecretEqual(String(appKey), key);
+      const okByKey = (!!key && safeSecretEqual(String(appKey), key))
+        || (!!process.env.VIEWER_APP_KEY && safeSecretEqual(String(appKey), process.env.VIEWER_APP_KEY));
       const okBySession = !!(a && a.adminId && a.role !== 'viewer');
       if (!okByKey && !okBySession) {
         socket.emit("error_msg", "Không có quyền vào phòng admin");
