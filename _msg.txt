@@ -1,6 +1,0 @@
-fix(sec): XSS toan dien admin/hocho/chat, khoa app-key viewer rieng
-
-outline-icons khong con bien text da esc thanh innerHTML (stored XSS am qua emoji).
-Escape day du cac sink innerHTML trong admin (withdraw/menu/featured/giao dich/chi tiet don/sales refs/notif/feed), them escJs cho moi onclick chua du lieu nguoi dung, safeImgUrl loc scheme anh (https/data:image) cho modal giay to, bang chung noshow/SOS, dossier tin dung; hocho-admin escape tuong duong; coco-widget/agent escape truoc khi ap markdown.
-google-callback chi chuyen token toi scheme app da dang ky.
-Them VIEWER_APP_KEY rieng cho app viewer BCT (chi mo duoc cong xem, adminAuth van doi phien/key that) de co the xoay khoa desktop doc lap.
