@@ -184,10 +184,11 @@ const io     = socketIo(server, {
     // startsWith/includes (khớp luôn crabor.asia.evil.com / localhost.evil.com).
     if (isOriginAllowed(origin)) return cb(null, true);
     let host = '';
-    try { host = new URL(origin).hostname; } catch { return cb(new Error('CORS blocked'), false); }
+    // Origin lạ: cb(null,false) — không cấp CORS, không ném Error gây 500/log spam
+    try { host = new URL(origin).hostname; } catch { return cb(null, false); }
     if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return cb(null, true);
     if (host === 'exp.direct' || host.endsWith('.exp.direct')) return cb(null, true);
-    return cb(new Error('CORS blocked'), false);
+    return cb(null, false);
   }, methods: ["GET", "POST"] }
 });
 
@@ -288,10 +289,12 @@ app.use(cors({
     // Kẻ tấn công chỉ cần đăng ký một tên miền chứa chuỗi đó là gọi được API
     // có credentials từ trang của họ. Đây là lỗi CORS kinh điển.
     let host = '';
-    try { host = new URL(origin).hostname; } catch { return cb(new Error('CORS blocked'), false); }
+    // Origin lạ: cb(null,false) — không cấp header CORS, KHÔNG ném Error
+    // (ném Error làm Express trả 500 cho mọi preflight lạ, log đầy rác và lộ hành vi)
+    try { host = new URL(origin).hostname; } catch { return cb(null, false); }
     if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return cb(null, true);
     if (host === 'exp.direct' || host.endsWith('.exp.direct')) return cb(null, true);
-    return cb(new Error('CORS blocked: '+origin), false);
+    return cb(null, false);
   },
   credentials: true,
   methods: ['GET','POST','PUT','PATCH','DELETE','OPTIONS'],
@@ -515,12 +518,14 @@ app.use((req,res,next)=>{
   res.setHeader('X-Frame-Options','DENY');
   res.setHeader('X-XSS-Protection','1; mode=block');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
-  // Permissions-Policy: camera/mic đã chặn nên getUserMedia không hoạt động —
-  // đây là lớp phòng vệ đầu tiên nếu sau này có thêm tính năng gọi video.
-  // payment/ usb/serial chặn vì trang không dùng. browsing-topics là
-  // chủ đề FLoC đã bị gỡ nhưng header này vẫn còn tác dụng với một số trình duyệt.
+  // Permissions-Policy: microphone/payment/usb/serial chặn vì trang không dùng.
+  // Camera mở RIÊNG cho origin này (camera=(self)): form đăng ký bắt buộc chụp
+  // CCCD bằng camera trực tiếp (chống tải ảnh giả) nên getUserMedia phải chạy
+  // được trên chính crabor.asia — các origin khác vẫn bị chặn hoàn toàn.
+  // browsing-topics là chủ đề FLoC đã bị gỡ nhưng header này vẫn còn tác dụng
+  // với một số trình duyệt.
   res.setHeader('Permissions-Policy',
-    'camera=(), microphone=(), geolocation=(self), payment=(), usb=(), ' +
+    'camera=(self), microphone=(), geolocation=(self), payment=(), usb=(), ' +
     'serial=(), bluetooth=(), magnetometer=(), display-capture=(), ' +
     'browsing-topics=()');
   // CSP theo từng trang: trang đã dọn xong dùng bản nghiêm ngặt, còn lại dùng
@@ -842,6 +847,17 @@ app.use(express.json({
   verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); },
 }));
 app.use(express.urlencoded({ extended: true, limit: '15mb' }));
+// Body gửi lên hỏng (JSON sai cú pháp...) -> 400 gọn, không để Express biến
+// thành 500 kèm lỗi nội bộ và log rác. SyntaxError từ body-parser có type riêng.
+app.use((err, req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ success: false, message: 'Dữ liệu gửi lên không hợp lệ' });
+  }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, message: 'Dữ liệu gửi lên quá lớn' });
+  }
+  return next(err);
+});
 
 // Đăng ký sanitizer SAU cả hai body parser — đây là điểm quan trọng.
 app.use(sanitizeRequest);
@@ -899,6 +915,19 @@ app.use((req, res, next) => {
 // Giá trị = số lớp proxy đứng trước app (Cloudflare Tunnel/Nginx = 1).
 const TRUST_PROXY_HOPS = Number(process.env.TRUST_PROXY_HOPS ?? (IS_PROD ? 1 : 0));
 if (TRUST_PROXY_HOPS > 0) app.set('trust proxy', TRUST_PROXY_HOPS);
+
+// Ép HTTPS ở tầng origin: nếu Cloudflare chưa bật "Always Use HTTPS", request
+// http tới vẫn được phục vụ qua kết nối không mã hoá chặng đầu. Thấy
+// x-forwarded-proto=http là chuyển hướng 301 sang https (chỉ GET/HEAD).
+if (IS_PROD) {
+  app.use((req, res, next) => {
+    if (req.headers['x-forwarded-proto'] === 'http' && (req.method === 'GET' || req.method === 'HEAD')) {
+      const host = req.headers['x-forwarded-host'] || req.headers.host;
+      if (host) return res.redirect(301, 'https://' + host + req.originalUrl);
+    }
+    next();
+  });
+}
 
 // Cookie phiên chỉ đi HTTPS khi production. Cookie `secure` KHÔNG bị gửi qua
 // HTTP nên cần req.secure (xem trust proxy ở trên) mới set được.
@@ -4480,21 +4509,29 @@ const { q } = req.query;
 // Health check
 app.get("/api/health", async (req, res) => {
   try {
-    const dbState = ["disconnected","connected","connecting","disconnecting"][mongoose.connection.readyState] || "unknown";
-    const [users, shippers, gl, gv, cs, fp, rx, orders] = await Promise.all([
-      User.estimatedDocumentCount(),
-      Shipper.estimatedDocumentCount(),
-      GiatLa.estimatedDocumentCount(),
-      GiupViec.estimatedDocumentCount(),
-      ChinaShop.estimatedDocumentCount(),
-      FoodPartner.estimatedDocumentCount(),
-      RideDriver.estimatedDocumentCount(),
-      Order.estimatedDocumentCount(),
-    ]);
-    res.json({ status: "ok", db: dbState,
-      counts: { users, shippers, partners: gl+gv+cs+fp+rx, orders },
-      uptime: Math.floor(process.uptime()) + "s",
-      now: new Date().toISOString() });
+    // Public chỉ trả trạng thái sống tối thiểu (app dùng để kiểm tra phiên bản
+    // mới cần status). Số liệu nội bộ (counts/db/uptime) chỉ lộ cho người có
+    // app-key/admin-key — trước đây ai cũng đọc được quy mô hệ thống.
+    const isPriv = (!!process.env.ADMIN_APP_KEY && safeSecretEqual(req.headers['x-app-key'] || '', process.env.ADMIN_APP_KEY))
+      || (!!process.env.ADMIN_SECRET_KEY && safeSecretEqual(req.headers['x-admin-key'] || '', process.env.ADMIN_SECRET_KEY));
+    const out = { status: "ok", now: new Date().toISOString() };
+    if (isPriv) {
+      const dbState = ["disconnected","connected","connecting","disconnecting"][mongoose.connection.readyState] || "unknown";
+      const [users, shippers, gl, gv, cs, fp, rx, orders] = await Promise.all([
+        User.estimatedDocumentCount(),
+        Shipper.estimatedDocumentCount(),
+        GiatLa.estimatedDocumentCount(),
+        GiupViec.estimatedDocumentCount(),
+        ChinaShop.estimatedDocumentCount(),
+        FoodPartner.estimatedDocumentCount(),
+        RideDriver.estimatedDocumentCount(),
+        Order.estimatedDocumentCount(),
+      ]);
+      out.db = dbState;
+      out.counts = { users, shippers, partners: gl+gv+cs+fp+rx, orders };
+      out.uptime = Math.floor(process.uptime()) + "s";
+    }
+    res.json(out);
   } catch(e) { res.status(500).json({ status: "error", message: publicError(e) }); }
 });
 
