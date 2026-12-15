@@ -1745,7 +1745,7 @@ const shipperSchema = new mongoose.Schema({
   totalOrders:      { type: Number, default: 0, min: 0 },
   ordersCompleted:  { type: Number, default: 0, min: 0 },
   ordersCancelled:  { type: Number, default: 0, min: 0 },
-  rating:           { type: Number, default: 5.0, min: 1, max: 5 },
+  rating:           { type: Number, default: 5.0, min: 0, max: 5 }, // 0 = chưa có đánh giá — min:1 cũ làm mọi doc.save() của shipper rating 0 đều nổ validation
   totalEarnings:    { type: Number, default: 0, min: 0 },
   walletBalance: { type: Number, default: 0, min: 0 },
   walletEarned:  { type: Number, default: 0, min: 0 },
@@ -12423,13 +12423,14 @@ app.post("/api/contract/sign", async (req, res) => {
       if (!contractSignature) return res.status(400).json({ success: false, message: 'Chữ ký vẽ không hợp lệ — vui lòng ký lại' });
     }
 
-    let doc = null, role = '';
+    let doc = null, role = '', Model = null;
     if (req.session?.shipperId) {
       role = 'shipper';
-      doc = await Shipper.findById(req.session.shipperId);
+      Model = Shipper;
+      doc = await Model.findById(req.session.shipperId);
     } else if (req.session?.partnerId) {
       role = 'partner';
-      const Model = getPartnerModel(req.session.partnerModule) || FoodPartner;
+      Model = getPartnerModel(req.session.partnerModule) || FoodPartner;
       doc = await Model.findById(req.session.partnerId);
     } else {
       return res.status(401).json({ success: false, message: 'Chưa đăng nhập' });
@@ -12448,23 +12449,23 @@ app.post("/api/contract/sign", async (req, res) => {
       });
     }
 
-    doc.contractSigned = true;
-    doc.contractSignedAt = new Date();
-    doc.contractName = name;
-    doc.contractVersion = version;
-    doc.contractData = snapshot;
-    if (contractSignature) doc.contractSignature = contractSignature;
-    await doc.save();
+    // Ghi bằng updateOne $set thay vì doc.save(): save() validate TOÀN BỘ hồ sơ,
+    // chỉ cần một trường cũ không hợp lệ (vd rating=0 trong khi schema đòi
+    // min=1) là lượt ký đổ 500 "Lỗi server nội bộ" dù chữ ký hoàn toàn hợp lệ.
+    // Ký chỉ đụng các trường hợp đồng nên ghi đúng các trường đó thôi.
+    const signedAt = new Date();
+    const setFields = {
+      contractSigned: true, contractSignedAt: signedAt,
+      contractName: name, contractVersion: version, contractData: snapshot,
+    };
+    if (contractSignature) setFields.contractSignature = contractSignature;
+    await Model.updateOne({ _id: doc._id }, { $set: setFields });
 
     // Partner có thể có nhiều hồ sơ module cùng SĐT (giặt là + nhà hàng...).
     // Đồng bộ trạng thái đã ký sang các hồ sơ cùng SĐT để mọi luồng đọc
     // (kể cả /api/partner/me vốn ưu tiên FoodPartner) đều thấy đã ký.
     if (role === 'partner' && doc.phone) {
-      const signedFields = {
-        contractSigned: true, contractSignedAt: doc.contractSignedAt,
-        contractName: name, contractVersion: version, contractData: snapshot,
-      };
-      if (contractSignature) signedFields.contractSignature = contractSignature;
+      const signedFields = { ...setFields };
       for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
         if (!M || M === Model) continue;
         await M.updateMany(
@@ -12478,7 +12479,7 @@ app.post("/api/contract/sign", async (req, res) => {
     res.json({
       success: true,
       contractSigned: true,
-      contractSignedAt: doc.contractSignedAt,
+      contractSignedAt: signedAt,
       contractName: name,
       contractVersion: version,
     });
