@@ -975,7 +975,7 @@ function mountCocoRoutes(app, io) {
 
     } catch(err) {
       console.error('[Coco /chat]', err.message);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Lỗi server nội bộ' });
     }
   });
 
@@ -1006,7 +1006,7 @@ function mountCocoRoutes(app, io) {
       });
     } catch(err) {
       console.error('[Nova /chat]', err.message);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Lỗi server nội bộ' });
     }
   });
 
@@ -1051,7 +1051,7 @@ function mountCocoRoutes(app, io) {
       });
     } catch(err) {
       console.error('[Coco /admin]', err.message);
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Lỗi server nội bộ' });
     }
   });
 
@@ -1074,7 +1074,7 @@ function mountCocoRoutes(app, io) {
         messageCount: chat.messages.length,
       });
     } catch(err) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Lỗi server nội bộ' });
     }
   });
 
@@ -1100,7 +1100,7 @@ function mountCocoRoutes(app, io) {
         })),
       });
     } catch(err) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Lỗi server nội bộ' });
     }
   });
 
@@ -1112,7 +1112,7 @@ function mountCocoRoutes(app, io) {
       await ConversationManager.delete(req.params.sessionId);
       res.json({ success: true });
     } catch(err) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Lỗi server nội bộ' });
     }
   });
 
@@ -1131,7 +1131,7 @@ function mountCocoRoutes(app, io) {
       );
       res.json({ success: true });
     } catch(err) {
-      res.status(500).json({ success: false, error: err.message });
+      res.status(500).json({ success: false, error: 'Lỗi server nội bộ' });
     }
   });
 
@@ -1143,43 +1143,22 @@ function mountCocoRoutes(app, io) {
 // ══════════════════════════════════════════════════════════════
 
 async function checkBrainStatus() {
+  // Bản công khai (GET không auth): trả tối thiểu, KHÔNG ping LLM thật (đốt
+  // quota bởi bất kỳ ai gọi) và không lộ cờ cấu hình API key nào.
   const backend = process.env.COCO_BRAIN || 'rule';
   const status = {
     backend,
-    canReason:         false,
-    model:             null,
-    latencyMs:         null,
-    openrouterKeySet:  !!process.env.OPENROUTER_API_KEY,
-    groqKeySet:        !!process.env.GROQ_API_KEY,
-    ollamaUrl:         process.env.OLLAMA_URL || null,
+    canReason: backend !== 'rule',
+    model: null,
+    latencyMs: null,
   };
-
   if (backend === 'rule') {
     status.note = 'Phase 1: Rule-based engine. Set COCO_BRAIN=auto để bật suy luận thật.';
-    return status;
-  }
-  if (backend === 'auto') {
+  } else if (backend === 'auto') {
     status.note = 'AUTO mode — OpenRouter → Groq → Claude → Cloudflare → rule';
-  }
-  if (backend === 'cloudflare') {
+  } else if (backend === 'cloudflare') {
     status.note = 'Cloudflare Workers — miễn phí, không key, không ban';
   }
-
-  const start = Date.now();
-  try {
-    const ping = await cocoThink(
-      [{ role: 'user', content: 'Chào Coco! Test kết nối.' }],
-      { maxTokens: 40, temperature: 0.1 }
-    );
-    status.canReason = !!ping.text;
-    status.model     = ping.model;
-    status.latencyMs = Date.now() - start;
-    status.note      = `✅ ${backend} hoạt động — ${ping.model} (${status.latencyMs}ms)`;
-  } catch(e) {
-    status.note  = `❌ ${backend} lỗi: ${e.message}`;
-    status.error = e.message;
-  }
-
   return status;
 }
 

@@ -186,8 +186,10 @@ const io     = socketIo(server, {
     let host = '';
     // Origin lạ: cb(null,false) — không cấp CORS, không ném Error gây 500/log spam
     try { host = new URL(origin).hostname; } catch { return cb(null, false); }
-    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return cb(null, true);
-    if (host === 'exp.direct' || host.endsWith('.exp.direct')) return cb(null, true);
+    // Origin dev (localhost/Expo tunnel) chỉ mở ngoài production — ở production
+    // một trang chạy trên localhost của máy nạn nhân không được gọi API kèm cookie
+    if (!IS_PROD && (host === 'localhost' || host === '127.0.0.1' || host === '[::1]')) return cb(null, true);
+    if (!IS_PROD && (host === 'exp.direct' || host.endsWith('.exp.direct'))) return cb(null, true);
     return cb(null, false);
   }, methods: ["GET", "POST"] }
 });
@@ -292,8 +294,10 @@ app.use(cors({
     // Origin lạ: cb(null,false) — không cấp header CORS, KHÔNG ném Error
     // (ném Error làm Express trả 500 cho mọi preflight lạ, log đầy rác và lộ hành vi)
     try { host = new URL(origin).hostname; } catch { return cb(null, false); }
-    if (host === 'localhost' || host === '127.0.0.1' || host === '[::1]') return cb(null, true);
-    if (host === 'exp.direct' || host.endsWith('.exp.direct')) return cb(null, true);
+    // Origin dev (localhost/Expo tunnel) chỉ mở ngoài production — ở production
+    // một trang chạy trên localhost của máy nạn nhân không được gọi API kèm cookie
+    if (!IS_PROD && (host === 'localhost' || host === '127.0.0.1' || host === '[::1]')) return cb(null, true);
+    if (!IS_PROD && (host === 'exp.direct' || host.endsWith('.exp.direct'))) return cb(null, true);
     return cb(null, false);
   },
   credentials: true,
@@ -735,6 +739,7 @@ setInterval(() => {
   for (const [k, v] of _secRl) if (now > v.reset) _secRl.delete(k);
   for (const [k, v] of _anom)  if (now > v.reset) _anom.delete(k);
   for (const [k, v] of __rl) if (now > v.reset) __rl.delete(k);
+  for (const [k, v] of _rlMap) if (now > v.resetAt) _rlMap.delete(k);
 }, 5 * 60 * 1000);
 
 // ---------------------------------------------------------------------------
@@ -1030,6 +1035,30 @@ app.use(async (req, res, next) => {
 // Lớp giới hạn chặt + phát hiện bất thường — đăng ký SAU session middleware
 // để subjectKey() đọc được phiên đã đăng nhập (đăng ký sớm hơn làm toàn bộ
 // giới hạn theo tài khoản rơi xuống theo IP).
+// Chống CSRF cho request ghi CÓ cookie phiên: trình duyệt gửi kèm Origin /
+// Sec-Fetch-Site; Origin lạ (không thuộc allowlist/không phải localhost dev)
+// hoặc Sec-Fetch-Site: cross-site là bị chặn. App native/Electron không gửi
+// Origin lạ (Electron cùng origin crabor.asia, native fetch không có
+// Origin/Sec-Fetch) nên không bị ảnh hưởng. Đây là lớp bổ sung cho SameSite=Lax
+// (vốn không chặn same-site/subdomain và có cửa sổ cookie-mới<2phút ở một số browser).
+app.use((req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  const hasSessionCred = /(?:^|;\s*)connect\.sid=/.test(req.headers.cookie || '') || !!req.headers['x-session-id'];
+  if (!hasSessionCred) return next();
+  const origin = req.headers.origin;
+  if (origin && origin !== 'null') {
+    let okOrigin = false;
+    try {
+      const u = new URL(origin);
+      okOrigin = isOriginAllowed(origin) || u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '[::1]' || u.hostname === 'exp.direct' || u.hostname.endsWith('.exp.direct');
+    } catch (_) { okOrigin = false; }
+    if (!okOrigin) return res.status(403).json({ success: false, message: 'Yêu cầu bị từ chối (Origin không hợp lệ)' });
+  }
+  if (req.headers['sec-fetch-site'] === 'cross-site')
+    return res.status(403).json({ success: false, message: 'Yêu cầu bị từ chối (CSRF)' });
+  next();
+});
+
 app.use(securityGuard);
 
 // Track requests for Nova SystemHealth
@@ -1340,7 +1369,7 @@ io.use(async (socket, next) => {
 function socketOwnsId(socket, id) {
   const a = socket.data?.auth;
   if (!a || !id) return false;
-  if (a.adminId) return true;
+  if (a.adminId && a.role !== 'viewer') return true;
   const target = String(id);
   return [a.userId, a.shipperId, a.partnerId].some((v) => v && v === target);
 }
@@ -1349,7 +1378,7 @@ function socketOwnsId(socket, id) {
 async function socketOwnsOrder(socket, orderId) {
   const a = socket.data?.auth;
   if (!a || !orderId) return false;
-  if (a.adminId) return true;
+  if (a.adminId && a.role !== 'viewer') return true;
   const oid = String(orderId);
   const or = [
     a.userId    ? { customerId: a.userId }    : null,
@@ -1370,6 +1399,7 @@ io.on("connection", (socket) => {
   // Vào phòng theo order / user / shipper / admin
   // Customer joins broadcast room for realtime banner updates
   socket.on("join_customer_broadcast", () => {
+    if (!socket.data?.auth?.userId) return; // chỉ khách đã đăng nhập
     socket.join("customer_broadcast");
   });
 
@@ -1379,13 +1409,17 @@ io.on("connection", (socket) => {
     const lower = name.toLowerCase();
 
     if (lower === "admin") {
-      // Fail-CLOSED: thiếu ADMIN_APP_KEY thì KHÔNG cho vào, thay vì
-      // `if (key && ...)` là bỏ qua khi key rỗng.
+      // Vào phòng admin bằng phiên admin đã đăng nhập (role != viewer) hoặc
+      // appKey qua handshake.auth (KHÔNG nhận qua query string — key lọt log).
       const key = process.env.ADMIN_APP_KEY || "";
-      if (!key) { console.warn("[Socket] ADMIN_APP_KEY chưa set — chặn join phòng admin"); return; }
-      const appKey = (socket.handshake && socket.handshake.auth && socket.handshake.auth.appKey) ||
-                     (socket.handshake && socket.handshake.query && socket.handshake.query.app);
-      if (appKey !== key) return;
+      const a = socket.data?.auth;
+      const appKey = (socket.handshake && socket.handshake.auth && socket.handshake.auth.appKey) || "";
+      const okByKey = !!key && safeSecretEqual(String(appKey), key);
+      const okBySession = !!(a && a.adminId && a.role !== 'viewer');
+      if (!okByKey && !okBySession) {
+        socket.emit("error_msg", "Không có quyền vào phòng admin");
+        return;
+      }
     } else if (/^(customer|shipper|partner|order)_/.test(lower)) {
       // Phòng riêng theo id: phải là của chính mình.
       const id = name.split("_").slice(1).join("_");
@@ -1394,6 +1428,15 @@ io.on("connection", (socket) => {
         : socketOwnsId(socket, id);
       if (!ok) {
         socket.emit("error_msg", "Không có quyền vào phòng này");
+        return;
+      }
+    } else {
+      // Mặc định đóng: phòng lạ chỉ cho socket ĐÃ xác thực; phòng broadcast
+      // 'shippers' (đơn mới toàn cục) bắt buộc là shipper đã đăng nhập.
+      const a = socket.data?.auth;
+      if (lower === 'shippers') {
+        if (!a?.shipperId) return;
+      } else if (!a || (!a.userId && !a.shipperId && !a.partnerId && !a.adminId)) {
         return;
       }
     }
@@ -1484,6 +1527,7 @@ io.on("connection", (socket) => {
 
   // Shipper join broadcast room (nhận ride requests)
   socket.on("join_shipper_broadcast", () => {
+    if (!socket.data?.auth?.shipperId) return; // chỉ shipper đã đăng nhập
     socket.join("shipper_broadcast");
   });
 
@@ -2819,7 +2863,7 @@ const AgentJob = mongoose.models.AgentJob || mongoose.model("AgentJob", agentJob
 
 // Auth cho executor (laptop) gọi API lấy/trả job
 function executorAuth(req, res, next) {
-  const token = String(req.headers['x-executor-token'] || req.query.token || '');
+  const token = String(req.headers['x-executor-token'] || ''); // không nhận token qua query (lọt access log/referer)
   const secret = process.env.AGENT_EXECUTOR_TOKEN;
   if (!secret) return res.status(503).json({ success: false, message: 'AGENT_EXECUTOR_TOKEN chưa cấu hình' });
   try {
@@ -3001,7 +3045,7 @@ app.post("/api/admin/training", adminAuth, async (req, res) => {
 });
 app.patch("/api/admin/training/:id", adminAuth, async (req, res) => {
   try {
-    const doc = await TrainingQA.findByIdAndUpdate(req.params.id, req.body || {}, { new: true });
+    const doc = await TrainingQA.findByIdAndUpdate(req.params.id, pickFields(req.body || {}, ['agent', 'question', 'answer', 'category', 'enabled']), { new: true });
     if (!doc) return res.status(404).json({ success: false, message: 'Không tìm thấy' });
     res.json({ success: true, data: doc });
   } catch(e) { res.status(500).json({ success: false, message: publicError(e) }); }
@@ -5164,7 +5208,7 @@ app.post("/api/vouchers", adminAuth, async (req, res) => {
     // Voucher phải gắn đúng 1 dịch vụ (food/ride/laundry/cleaning) — không tạo loại chung chung 'all'
     const mod = String(req.body?.module || 'all');
     if (mod === 'all') return res.status(400).json({ success: false, message: "Voucher phải chọn dịch vụ cụ thể (food/ride/laundry/cleaning), không dùng chung 'all'" });
-    const v = await Voucher.create({ ...req.body, code: (req.body.code||"").toUpperCase() });
+    const v = await Voucher.create({ ...pickFields(req.body, VOUCHER_FIELDS), code: (req.body.code||"").toUpperCase() });
     // Broadcast voucher mới đến tất cả customer đang online
     req.io.emit("new_voucher", {
       _id:         v._id,
@@ -5755,7 +5799,7 @@ app.delete("/api/admin/vouchers/:id", adminAuth, async (req, res) => {
   });
 app.patch("/api/admin/vouchers/:id", adminAuth, async (req, res) => {
   try {
-    const v = await Voucher.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const v = await Voucher.findByIdAndUpdate(req.params.id, pickFields(req.body, VOUCHER_FIELDS), { new: true });
     res.json({ success: true, data: v });
   } catch(err) { res.status(500).json({ success: false, message: publicError(err) }); }
 });
@@ -5944,6 +5988,8 @@ app.post("/api/support", async (req, res) => {
   try {
     const { message, type, orderId, role, phone, email, name } = req.body;
     if (!message) return res.status(400).json({ success:false, message:"Thiếu nội dung" });
+    if (!rateLimit('support:' + (req.ip || 'x'), 5)) return res.status(429).json({ success:false, message:"Gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút." });
+    if (email && !rateLimit('support-e:' + String(email).trim().toLowerCase(), 3)) return res.status(429).json({ success:false, message:"Gửi quá nhiều yêu cầu. Vui lòng thử lại sau ít phút." });
 
     let mail = String(email || "").trim().toLowerCase();
     if (mail && !MailTpl.isValidEmail(mail)) {
@@ -6860,7 +6906,7 @@ app.get("/api/admin/banners", adminAuth, async (req, res) => {
 // POST /api/admin/banners — Admin: tạo banner mới (từ AI hoặc thủ công)
 app.post("/api/admin/banners", adminAuth, async (req, res) => {
   try {
-    const body = { ...req.body };
+    const body = pickFields(req.body, BANNER_FIELDS);
     if (!body.title || !String(body.title).trim())
       return res.status(400).json({ success: false, message: "Banner phải có tiêu đề" });
     // Dam bao banner luon hien thi tren it nhat 1 app (tranh apps=[] khong hien o dau)
@@ -6883,7 +6929,7 @@ app.post("/api/admin/banners", adminAuth, async (req, res) => {
 // PATCH /api/admin/banners/:id — Admin: cập nhật banner
 app.patch("/api/admin/banners/:id", adminAuth, async (req, res) => {
   try {
-    const body = { ...req.body };
+    const body = pickFields(req.body, BANNER_FIELDS);
     if (typeof body.imageUrl === "string" && body.imageUrl.startsWith("data:image"))
       body.imageUrl = await uploadImageToCloudinary(body.imageUrl, "banners");
     const banner = await AIBanner.findByIdAndUpdate(req.params.id, body, { new: true });
@@ -7134,6 +7180,22 @@ function stripSecrets(obj) {
   delete o.resetExpiry;
   return o;
 }
+
+// Hash reset-token trước khi lưu DB (token thô chỉ đi qua email) — DB lộ ra
+// cũng không dùng lại được token đặt mật khẩu.
+const hashResetToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+
+// Chọn field theo allowlist từ body client — dùng cho các endpoint admin
+// tạo/sửa bản ghi (chống mass-assignment ghi trường ngoài nghiệp vụ màn hình).
+function pickFields(obj, fields) {
+  const out = {};
+  if (!obj || typeof obj !== 'object') return out;
+  for (const f of fields) if (obj[f] !== undefined) out[f] = obj[f];
+  return out;
+}
+const PRODUCT_FIELDS = ['name', 'description', 'price', 'image', 'category', 'partnerId', 'available'];
+const VOUCHER_FIELDS = ['code', 'type', 'value', 'minOrder', 'maxDiscount', 'usageLimit', 'module', 'target', 'weekly', 'source', 'active', 'expiresAt', 'description'];
+const BANNER_FIELDS = ['title', 'subtitle', 'badge', 'gradient', 'emoji', 'imageUrl', 'imageSource', 'ctaText', 'ctaLink', 'htmlContent', 'content', 'prompt', 'active', 'apps', 'category', 'order', 'expiresAt'];
 
 // Hash bcrypt dùng để cân bằng thời gian phản hồi khi tài khoản không tồn tại
 // (tránh oracle timing phân biệt tài khoản tồn tại hay không).
@@ -8201,6 +8263,11 @@ app.get("/api/bnpl/invoice/payos/:orderCode", async (req,res) => {
   try {
     const inv = await BNPLInvoice.findOne({ payosOrderCode: String(req.params.orderCode) });
     if (!inv) return res.status(404).json({success:false,message:'Không tìm thấy hóa đơn'});
+    // Chỉ chủ hoá đơn (hoặc admin) mới được poll/trạng thái này — endpoint này
+    // còn có tác dụng ghi (đánh dấu đã trả khi PayOS báo PAID)
+    await loadSessionFromHeader(req, res);
+    if (!req.session?.adminId && String(inv.userId) !== String(req.session?.userId || ''))
+      return res.status(403).json({success:false,message:'Không có quyền xem hoá đơn này'});
     if (inv.status==='paid') return res.json({success:true,status:'paid'});
     if (!payOS) return res.status(503).json({success:false});
     let info;
@@ -8209,6 +8276,13 @@ app.get("/api/bnpl/invoice/payos/:orderCode", async (req,res) => {
     const data = info?.data && typeof info.data === 'object' ? info.data : info;
     const st = String(data?.status||'').toUpperCase();
     if (st === 'PAID') {
+      // Đối chiếu số tiền thực trả với số tiền của link này trước khi ghi nhận đã trả
+      const paidAmt = Number(data?.amountPaid ?? data?.amount) || 0;
+      const expectedAmt = Number(inv.paymentAmount || inv.finalAmount) || 0;
+      if (expectedAmt > 0 && paidAmt + 1000 < expectedAmt) {
+        console.warn('[BNPL PayOS] Số tiền không đủ:', paidAmt, 'cần', expectedAmt, 'invoice', inv._id);
+        return res.json({success:true,status:'pending',payosStatus:st,amountMismatch:true});
+      }
       if (inv.isInstallment && inv.status === 'installment') {
         const fullRemaining = inv.finalAmount || 0;
         const dueNowSingle = inv.paymentAmount || inv.perTerm || Math.ceil(fullRemaining/(inv.installTerms||1));
@@ -11354,7 +11428,7 @@ const user = await User.findOne({ email: email?.toLowerCase() });
       }
       const token   = require("crypto").randomBytes(32).toString("hex");
       const expiry  = Date.now() + 3600000; // 1h
-      await User.findByIdAndUpdate(user._id, { resetToken:token, resetExpiry:expiry });
+      await User.findByIdAndUpdate(user._id, { resetToken: hashResetToken(token), resetExpiry:expiry });
   
       const resetUrl = (process.env.BASE_URL || "https://crabor.asia")
         + "/reset-password?token=" + token;
@@ -11479,7 +11553,7 @@ app.post("/api/auth/reset-password", async (req, res) => {
     if (!token || !newPassword || newPassword.length < 6)
       return res.status(400).json({ success:false, message:"Mật khẩu tối thiểu 6 ký tự" });
 
-    const user = await User.findOne({ resetToken:token, resetExpiry:{ $gt: Date.now() } });
+    const user = await User.findOne({ resetToken: hashResetToken(token), resetExpiry:{ $gt: Date.now() } });
     if (!user)
       return res.status(400).json({ success:false, message:"Link hết hạn hoặc không hợp lệ" });
 
@@ -13641,7 +13715,7 @@ app.get("/api/products/:id", async (req, res) => {
 // POST /api/products (admin)
 app.post("/api/products", adminAuth, async (req, res) => {
   try {
-    const p = await Product.create(req.body);
+    const p = await Product.create(pickFields(req.body, PRODUCT_FIELDS));
     res.status(201).json({ success: true, data: p });
   } catch (err) {
     res.status(400).json({ success: false, message: publicError(err) });
@@ -13651,7 +13725,7 @@ app.post("/api/products", adminAuth, async (req, res) => {
 // PATCH /api/products/:id (admin)
 app.patch("/api/products/:id", adminAuth, async (req, res) => {
   try {
-    const p = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    const p = await Product.findByIdAndUpdate(req.params.id, pickFields(req.body, PRODUCT_FIELDS), { new: true });
     res.json({ success: true, data: p });
   } catch (err) {
     console.error('[ERR cleaning]', err.message);
@@ -14517,8 +14591,9 @@ app.patch("/api/partner/orders/:id", async (req, res) => {
 
     if (!order) return res.status(404).json({ success: false, message: "Không tìm thấy đơn" });
 
-    // Chỉ cho phép partner sở hữu đơn này
-    if (order.partnerId && order.partnerId.toString() !== partnerId.toString())
+    // Chỉ cho phép partner sở hữu đơn này — fail-closed: đơn chưa gán partner
+    // thì không partner nào accept/reject qua đường này được
+    if (!order.partnerId || order.partnerId.toString() !== partnerId.toString())
       return res.status(403).json({ success: false, message: "Bạn không có quyền thao tác đơn này" });
 
     if (action === "accept") {
@@ -20050,7 +20125,9 @@ app.patch("/api/orders/:id/status", async (req, res) => {
       else if (isPartner) owns = sid(order.partnerId) === sid(req.session.partnerId);
       else if (isShipper) {
         owns = sid(order.shipperId) === sid(req.session.shipperId);
-        if (!owns)
+        // Shipper trong danh sách dispatch chỉ được CLAIM đơn (shipper_accepted),
+        // không coi là chủ đơn cho các trạng thái sau đó (delivered...)
+        if (!owns && status === 'shipper_accepted')
           owns = (order.dispatchedTo || []).map(sid).includes(sid(req.session.shipperId));
       }
       if (!owns)
@@ -20059,6 +20136,24 @@ app.patch("/api/orders/:id/status", async (req, res) => {
 
     if (!allowed[status] && !_isAdm)
       return res.status(403).json({ success: false, message: `Không có quyền set status ${status}` });
+
+    // Bảng chuyển trạng thái hợp lệ — chặn nhảy cóc (vd delivered thẳng từ pending)
+    if (!_isAdm) {
+      const TRANSITIONS = {
+        pending: ['confirmed', 'cancelled'],
+        confirmed: ['preparing', 'cancelled'],
+        preparing: ['ready', 'cancelled'],
+        ready: ['shipper_accepted', 'cancelled'],
+        shipper_accepted: ['picking_up', 'picked_up', 'cancelled'],
+        picking_up: ['picked_up', 'delivering', 'cancelled'],
+        picked_up: ['delivering', 'cancelled'],
+        delivering: ['delivered', 'cancelled'],
+      };
+      const allowedNext = [...(TRANSITIONS[order.status] || [])];
+      if (order.module === 'ride' && order.status === 'pending') allowedNext.push('shipper_accepted');
+      if (TRANSITIONS[order.status] && !allowedNext.includes(status))
+        return res.status(409).json({ success: false, message: `Không thể chuyển trạng thái từ ${order.status} sang ${status}` });
+    }
 
     order.status = status;
     order.cancelReason = (status === "cancelled" && req.body.reason) ? req.body.reason : order.cancelReason;
@@ -23422,7 +23517,7 @@ async function findUserByIdentifier(userType, phone, email) {
 
 // 1. POST /api/auth/otp/send — Gửi OTP quên mật khẩu
 //    Body: { userType: "shipper"|"customer"|"partner", phone?, email? }
-app.post("/api/auth/otp/send", async (req, res) => {
+app.post("/api/auth/otp/send", MAIL_RL, async (req, res) => {
   try {
     const { userType, phone, email } = req.body;
 
@@ -23756,6 +23851,9 @@ app.post("/api/order/dispatch", async (req, res) => {
     const Order = mongoose.models.Order;
     const order = await Order.findOne({ orderId });
     if (!order) return res.status(404).json({ success: false, message: "Không tìm thấy đơn" });
+    // Chỉ chủ đơn (hoặc admin) mới tra được shipper gắn với đơn của mình
+    if (!req.session?.adminId && String(order.customerId || order.userId || '') !== String(req.session.userId))
+      return res.status(403).json({ success: false, message: "Đơn hàng không thuộc về bạn" });
 
     // Tìm shipper online gần nhất
     const radiusKm = parseFloat(radius) || 5;
@@ -23788,7 +23886,6 @@ app.post("/api/order/dispatch", async (req, res) => {
       shippers: nearbyShippers.slice(0, 5).map(s => ({
         _id: s._id,
         name: s.fullName,
-        phone: s.phone,
         rating: s.rating || 5,
         tier: s.tier || 'bronze',
         distKm: s.distKm || null,
@@ -23994,6 +24091,19 @@ try {
 // thật từ Resend (vừa xác thực sự kiện, vừa có text/HTML), rồi gửi tiếp về Gmail.
 app.post('/api/webhooks/resend-inbound', async (req, res) => {
   try {
+    // Xác thực chữ ký Svix của Resend khi đã cấu hình secret — thiếu secret
+    // thì vẫn nhận (log cảnh báo) để không gãy luồng thư hỗ trợ; nội dung thư
+    // được lấy lại từ Resend bằng API key nên không giả mạo được nội dung.
+    const whSecret = process.env.RESEND_WEBHOOK_SECRET || '';
+    if (whSecret) {
+      const svixId = req.headers['svix-id'] || '', svixTs = req.headers['svix-timestamp'] || '', svixSig = req.headers['svix-signature'] || '';
+      const secretBuf = Buffer.from(whSecret.replace(/^whsec_/, ''), 'base64');
+      const exp = crypto.createHmac('sha256', secretBuf).update(`${svixId}.${svixTs}.${req.rawBody || ''}`).digest('base64');
+      const ok = String(svixSig).split(' ').some(part => { const sp = part.split(','); return sp[0] === 'v1' && sp[1] && sp[1].length === exp.length && crypto.timingSafeEqual(Buffer.from(sp[1]), Buffer.from(exp)); });
+      if (!ok) return res.status(401).json({ ok: false, error: 'Invalid signature' });
+    } else {
+      console.warn('[Inbound] RESEND_WEBHOOK_SECRET chưa đặt — webhook Resend chưa được xác thực chữ ký');
+    }
     const ev = req.body || {};
     if (ev.type !== 'email.received' || !ev.data?.email_id) {
       return res.json({ ok: true, ignored: true });
