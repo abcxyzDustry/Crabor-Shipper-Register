@@ -12386,12 +12386,23 @@ function buildSignedContractPdf(data, res) {
     ? `${String(dSigned.getHours()).padStart(2, '0')}:${String(dSigned.getMinutes()).padStart(2, '0')} ${dSigned.toLocaleDateString('vi-VN')}`
     : '—';
 
-  // Quốc hiệu
-  doc.font(F.b).fontSize(13).fillColor('#000000')
-    .text('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', { align: 'center' })
-    .text('Độc lập – Tự do – Hạnh phúc', { align: 'center' });
-  hline(doc.y + 5, centerX - 115, centerX + 115, 1.6, '#000000');
-  doc.moveDown(0.9);
+  // Đầu trang chuẩn form văn bản: trái là tên công ty, phải là quốc hiệu,
+  // mỗi bên có gạch dưới riêng; tên văn bản + mã hồ sơ + ngày ở giữa bên dưới.
+  const headTop = doc.y;
+  const colGap = 24;
+  const leftW = (contentW - colGap) * 0.42;
+  const rightW = contentW - colGap - leftW;
+  const rightX = ml + leftW + colGap;
+  doc.font(F.b).fontSize(12).fillColor('#000000')
+    .text('CÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ CRABOR', ml, headTop, { width: leftW, align: 'center' });
+  const leftBottom = doc.y;
+  doc.font(F.b).fontSize(12)
+    .text('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM', rightX, headTop, { width: rightW, align: 'center' })
+    .text('Độc lập - Tự do - Hạnh phúc', rightX, doc.y, { width: rightW, align: 'center' });
+  const rightBottom = doc.y;
+  hline(leftBottom + 4, ml + (leftW - 150) / 2, ml + (leftW + 150) / 2, 1.4, '#000000');
+  hline(rightBottom + 4, rightX + (rightW - 170) / 2, rightX + (rightW + 170) / 2, 1.4, '#000000');
+  doc.y = Math.max(leftBottom, rightBottom) + 16;
   // Tiêu đề + dòng số/ngày
   doc.font(F.b).fontSize(16).text(String(data.agreement.title || '').toUpperCase(), { align: 'center' });
   doc.moveDown(0.25);

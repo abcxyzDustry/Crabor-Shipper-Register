@@ -3431,10 +3431,16 @@ async function viewContract(type, id) {
       </div>` : '';
     const rowsHtml = (d.agreement.sections || []).map(s => `<div style="margin-bottom:16px"><div style="font-weight:700;margin-bottom:6px;text-align:justify">${esc(s.title)}</div>${s.body.map(rr => rr[0] === 'li' ? `<p style="margin:3px 0 3px 18px;text-align:justify;text-indent:-14px">•&nbsp; ${esc(rr[1])}</p>` : `<p style="margin:4px 0;text-align:justify">${esc(rr[1])}</p>`).join('')}</div>`).join('');
     _contractHtml = `<div style="background:#fff;color:#141414;border:1px solid #bbb;padding:44px 52px;line-height:1.75;font-family:'Times New Roman',Georgia,serif;font-size:15px">
-      <div style="text-align:center;margin-bottom:20px">
-        <div style="font-weight:700;letter-spacing:.03em;text-transform:uppercase">Cộng hòa xã hội chủ nghĩa Việt Nam</div>
-        <div style="font-weight:700">Độc lập – Tự do – Hạnh phúc</div>
-        <div style="border-top:2px solid #141414;width:230px;margin:10px auto 0"></div>
+      <div style="display:flex;justify-content:space-between;gap:24px;margin-bottom:20px">
+        <div style="flex:1;text-align:center">
+          <div style="font-weight:700;font-size:.95rem;line-height:1.5">CÔNG TY TNHH GIẢI PHÁP<br>CÔNG NGHỆ CRABOR</div>
+          <div style="border-top:2px solid #141414;width:82%;margin:6px auto 0"></div>
+        </div>
+        <div style="flex:1.1;text-align:center">
+          <div style="font-weight:700;font-size:.95rem">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+          <div style="font-weight:700">Độc lập - Tự do - Hạnh phúc</div>
+          <div style="border-top:2px solid #141414;width:82%;margin:6px auto 0"></div>
+        </div>
       </div>
       <div style="text-align:center;font-weight:700;font-size:1.3rem;letter-spacing:.02em;text-transform:uppercase;margin:4px 0 6px">${esc(d.agreement.title)}</div>
       ${(d.agreement.head || []).map(h => `<p style="text-align:center;margin:2px 0;font-size:.92rem">${esc(h[1])}</p>`).join('')}
