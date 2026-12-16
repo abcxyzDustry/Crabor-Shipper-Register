@@ -3452,7 +3452,7 @@ const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'support@crabor.asia';
     // thì bổ sung tại đây để đồng nhất mọi kênh gửi.
     let finalText = text;
     if (finalText && !String(finalText).includes('support@crabor.asia')) {
-      finalText += `\n\n—\nMọi thắc mắc và câu hỏi, vui lòng gửi tới ${SUPPORT_EMAIL}.\nCảm ơn bạn đã tin tưởng sử dụng dịch vụ của CRABOR.\nCRABOR`;
+      finalText += `\n\n—\nMọi thắc mắc và câu hỏi, vui lòng gửi tới ${SUPPORT_EMAIL}.\nCảm ơn bạn đã tin tưởng sử dụng dịch vụ của CRABOR.\nCRABOR TECH CO., LTD`;
     }
     const key = process.env.RESEND_API_KEY;
     if (key) {
