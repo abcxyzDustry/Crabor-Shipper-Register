@@ -24242,6 +24242,26 @@ try {
   console.error('[Server] ⚠️  Coco AI Patch failed:', e.message);
 }
 
+// ── CRABOR SUPPORT AGENT ──────────────────────────────────────────────
+// Tự động xử lý khiếu nại theo Thỏa thuận hợp tác Đối tác (public/agreements.js)
+// và Chính sách nền tảng (public/legal-policy.js): phân loại, quyết định có
+// trích dẫn điều khoản, hoàn tiền, khấu trừ đối tác, push tới app đối tác.
+// API: /api/support/cases (khách), /api/partner/support/cases (đối tác),
+//      /api/agent/support/* (agent/cron, cần header x-agent-key).
+try {
+  require('./agent-support')(app, io, {
+    mongoose,
+    models: {
+      Order, LaundryOrder, CleaningOrder, User, Shipper,
+      FoodPartner, GiatLa, GiupViec, ChinaShop, SupportTicket,
+    },
+    notifyUser, walletCredit, walletDebit,
+  });
+  console.log('[Server] ✅ Support Agent loaded (xử lý khiếu nại tự động)');
+} catch (e) {
+  console.error('[Server] ⚠️  Support Agent failed:', e.message);
+}
+
 // HỌC HỘ (hocho) đã bị gỡ bỏ hoàn toàn — không mount API, không cron quảng cáo.
 
 // ── RESEND INBOUND: nhận thư gửi tới @crabor.asia và chuyển tiếp về hộp admin ──

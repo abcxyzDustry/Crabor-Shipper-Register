@@ -1,0 +1,140 @@
+'use strict';
+/**
+ * FAKE REPO cho test: giữ toàn bộ dữ liệu trong bộ nhớ.
+ * Cùng interface với repos.js nên service.js chạy y như thật.
+ */
+
+function setPath(obj, path, value) {
+  const parts = String(path).split('.');
+  let cur = obj;
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    if (cur[parts[i]] == null || typeof cur[parts[i]] !== 'object') cur[parts[i]] = {};
+    cur = cur[parts[i]];
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+function matches(row, filter) {
+  for (const [k, v] of Object.entries(filter || {})) {
+    const actual = row[k];
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      if ('$in' in v && !v.$in.some((x) => String(x) === String(actual))) return false;
+      if ('$gte' in v && !(new Date(actual) >= new Date(v.$gte))) return false;
+      if ('$lte' in v && !(new Date(actual) <= new Date(v.$lte))) return false;
+      if ('$ne' in v && String(actual) === String(v.$ne)) return false;
+    } else if (String(actual) !== String(v)) return false;
+  }
+  return true;
+}
+
+function createFakeRepos(seed = {}) {
+  const db = {
+    orders: seed.orders || [],
+    partners: seed.partners || [],
+    shippers: seed.shippers || [],
+    customers: seed.customers || [],
+    cases: [],
+    events: [],
+    refunds: [],
+    deductions: [],
+    notifications: [],
+    tickets: [],
+    wallets: seed.wallets || {},   // key: `${ownerType}:${id}` -> balance
+    penalties: [],                 // { ownerId, partyType, level, restoreAt }
+    seq: 0,
+  };
+
+  const id = (prefix) => `${prefix}${(db.seq += 1).toString().padStart(6, '0')}`;
+
+  return {
+    db,
+    async findOrder({ orderId }) {
+      const o = db.orders.find((x) => String(x.orderId) === String(orderId));
+      return o ? { order: o, module: o.module } : null;
+    },
+    async findCustomer(customerId) {
+      return db.customers.find((c) => String(c._id) === String(customerId)) || null;
+    },
+    async findParty({ module, partnerId, shipperId }) {
+      const targetShipper = module === 'cleaning' ? (shipperId || partnerId) : shipperId;
+      if (module !== 'cleaning' && partnerId) {
+        const p = db.partners.find((x) => String(x._id) === String(partnerId));
+        if (p) return { doc: p, type: 'partner' };
+      }
+      if (targetShipper) {
+        const s = db.shippers.find((x) => String(x._id) === String(targetShipper));
+        if (s) return { doc: s, type: 'shipper' };
+      }
+      return null;
+    },
+    async saveCase(data) {
+      const row = { ...data, _id: id('case'), createdAt: new Date(), toObject() { return this; } };
+      db.cases.push(row);
+      return row;
+    },
+    async getCase(caseId) {
+      return db.cases.find((c) => String(c.caseId) === String(caseId)) || null;
+    },
+    async updateCase(caseId, patch) {
+      const row = db.cases.find((c) => String(c.caseId) === String(caseId));
+      if (!row) return null;
+      for (const [k, v] of Object.entries(patch)) setPath(row, k, v);
+      return row;
+    },
+    async listCases(filter = {}, { limit = 50, skip = 0 } = {}) {
+      return db.cases.filter((c) => matches(c, filter)).slice(skip, skip + limit);
+    },
+    async countCases(filter = {}) {
+      return db.cases.filter((c) => matches(c, filter)).length;
+    },
+    async countRecentCases({ ownerId, since }) {
+      return db.cases.filter((c) => String(c.partnerId) === String(ownerId)
+        && new Date(c.createdAt) >= new Date(since)).length;
+    },
+    async addEvent(evt) { db.events.push({ ...evt }); return evt; },
+
+    async getWalletBalance({ ownerId, ownerType }) {
+      return Number(db.wallets[`${ownerType}:${ownerId}`] || 0);
+    },
+    async creditWallet({ ownerId, ownerType, amount }) {
+      const k = `${ownerType}:${ownerId}`;
+      db.wallets[k] = Number(db.wallets[k] || 0) + Number(amount);
+      return db.wallets[k];
+    },
+    async debitWallet({ ownerId, ownerType, amount }) {
+      const k = `${ownerType}:${ownerId}`;
+      const cur = Number(db.wallets[k] || 0);
+      if (cur < Number(amount)) { const e = new Error('Số dư không đủ'); e.code = 'INSUFFICIENT'; throw e; }
+      db.wallets[k] = cur - Number(amount);
+      return db.wallets[k];
+    },
+    async createRefund(data) { const r = { ...data, _id: id('refund') }; db.refunds.push(r); return r; },
+    async createDeduction(data) { const d = { ...data, _id: id('ded') }; db.deductions.push(d); return d; },
+    async listPendingDeductions({ ownerId }) { return db.deductions.filter((d) => String(d.ownerId) === String(ownerId) && d.status === 'pending'); },
+
+    async applyPenalty({ partyType, ownerId, level, restoreAt }) {
+      db.penalties.push({ ownerId, partyType, level, restoreAt });
+      return true;
+    },
+    async restorePenalty({ ownerId }) {
+      db.penalties.push({ ownerId, level: 'restored' });
+      return true;
+    },
+    async notify(payload) { db.notifications.push(payload); return payload; },
+    async createSupportTicket(data) { const t = { ...data, _id: id('ticket') }; db.tickets.push(t); return t; },
+
+    async findDuePartnerCases(now) {
+      return db.cases.filter((c) => c.status === 'awaiting_partner' && c.partnerDeadline && new Date(c.partnerDeadline) <= new Date(now));
+    },
+    async findOverdueCases(now) {
+      return db.cases.filter((c) => !c.slaOverdue && ['awaiting_partner', 'pending_approval', 'escalated'].includes(c.status)
+        && c.resolveBy && new Date(c.resolveBy) <= new Date(now));
+    },
+    async findPenaltyRestores(now) {
+      return db.cases.filter((c) => c.penalty && c.penalty.level === 'suspend_24h' && c.penalty.applied
+        && c.penalty.restoreAt && new Date(c.penalty.restoreAt) <= new Date(now));
+    },
+  };
+}
+
+module.exports = { createFakeRepos, setPath, matches };

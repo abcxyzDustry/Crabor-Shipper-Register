@@ -1,0 +1,177 @@
+'use strict';
+/**
+ * REPOSITORY LAYER - cầu nối giữa service.js và MongoDB/server.js.
+ *
+ * service.js chỉ biết interface dưới đây, nên test chạy được với fake repo
+ * (tests/fakes.js) mà không cần MongoDB.
+ */
+
+function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDebit, walletTx, Mail }) {
+  const {
+    Order, LaundryOrder, CleaningOrder, User, Shipper,
+    FoodPartner, GiatLa, GiupViec, ChinaShop, SupportTicket,
+    SupportCase, SupportCaseEvent, SupportRefund, PartnerDeduction,
+  } = models;
+
+  const partnerModels = [FoodPartner, GiatLa, GiupViec, ChinaShop].filter(Boolean);
+
+  const safe = async (fn, fallback = null) => {
+    try { return await fn(); } catch (e) { console.error('[SupportAgent][repo]', e.message); return fallback; }
+  };
+
+  return {
+    // ── Đơn hàng ──────────────────────────────────────────
+    async findOrder({ orderId, module }) {
+      if (!orderId) return null;
+      const isOid = mongoose.isValidObjectId(orderId);
+      const or = [{ orderId: String(orderId) }];
+      if (isOid) or.push({ _id: orderId });
+      const tryModel = async (M, mod) => {
+        if (!M) return null;
+        const doc = await M.findOne({ $or: or }).lean();
+        return doc ? { order: doc, module: mod } : null;
+      };
+      if (module === 'laundry') return tryModel(LaundryOrder, 'laundry');
+      if (module === 'cleaning') return tryModel(CleaningOrder, 'cleaning');
+      // chưa biết module: thử lần lượt
+      return (await tryModel(Order, 'food'))
+        || (await tryModel(LaundryOrder, 'laundry'))
+        || (await tryModel(CleaningOrder, 'cleaning'));
+    },
+
+    async findCustomer(customerId) {
+      if (!customerId) return null;
+      return safe(() => User.findById(customerId).select('fullName phone email pushToken walletBalance').lean());
+    },
+
+    // ── Đối tác / người làm ───────────────────────────────
+    async findParty({ module, partnerId, shipperId }) {
+      // Dọn nhà: người làm chính là shipper (workType = cleaning)
+      const targetShipper = module === 'cleaning' ? (shipperId || partnerId) : shipperId;
+      if (module !== 'cleaning' && partnerId) {
+        for (const M of partnerModels) {
+          const d = await safe(() => M.findById(partnerId).select('bizName fullName phone pushToken walletBalance commission blockedUntil').lean());
+          if (d) return { doc: d, type: 'partner' };
+        }
+      }
+      if (targetShipper) {
+        const s = await safe(() => Shipper.findById(targetShipper)
+          .select('fullName phone pushToken walletBalance workType').lean());
+        if (s) return { doc: s, type: 'shipper' };
+      }
+      return null;
+    },
+
+    // ── Case ──────────────────────────────────────────────
+    async saveCase(data) { return SupportCase.create(data); },
+    async getCase(caseId) { return SupportCase.findOne({ caseId }).lean(); },
+    async updateCase(caseId, patch) {
+      return SupportCase.findOneAndUpdate({ caseId }, { $set: patch }, { new: true });
+    },
+    async listCases(filter = {}, { limit = 50, skip = 0 } = {}) {
+      return SupportCase.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
+    },
+    async countCases(filter) { return SupportCase.countDocuments(filter); },
+    async countRecentCases({ ownerId, since }) {
+      return SupportCase.countDocuments({
+        partnerId: ownerId,
+        createdAt: { $gte: since },
+        status: { $in: ['auto_applied', 'awaiting_partner', 'pending_approval', 'resolved', 'escalated'] },
+      });
+    },
+    async addEvent(evt) { return safe(() => SupportCaseEvent.create(evt)); },
+
+    // ── Tiền ──────────────────────────────────────────────
+    async getWalletBalance({ ownerId, ownerType }) {
+      const M = ownerType === 'shipper' ? Shipper : null;
+      if (M) {
+        const d = await safe(() => M.findById(ownerId).select('walletBalance').lean());
+        return d ? Number(d.walletBalance || 0) : 0;
+      }
+      for (const P of partnerModels) {
+        const d = await safe(() => P.findById(ownerId).select('walletBalance').lean());
+        if (d) return Number(d.walletBalance || 0);
+      }
+      return 0;
+    },
+    async creditWallet({ ownerId, ownerType, amount, ref, note }) {
+      return walletCredit(ownerId, ownerType, amount, ref, note);
+    },
+    async debitWallet({ ownerId, ownerType, amount, ref, note }) {
+      // walletDebit ném lỗi "Số dư không đủ" khi ví không đủ -> service ghi nợ chờ bảng kê
+      return walletDebit(ownerId, ownerType, amount, 'debit', ref, note);
+    },
+    async createRefund(data) { return SupportRefund.create(data); },
+    async createDeduction(data) { return PartnerDeduction.create(data); },
+    async listPendingDeductions({ ownerId }) {
+      return PartnerDeduction.find({ ownerId, status: 'pending' }).lean();
+    },
+
+    // ── Xử lý vi phạm ─────────────────────────────────────
+    async applyPenalty({ module, partyType, ownerId, level, reason, hours, restoreAt }) {
+      if (!ownerId || level === 'none' || level === 'reminder' || level === 'warning') return false;
+      if (partyType === 'shipper') {
+        return !!(await safe(() => Shipper.updateOne({ _id: ownerId }, {
+          $set: { isAccepting: false, adminNotes: `[SupportAgent] ${level}: ${reason}`.slice(0, 500) },
+        })));
+      }
+      for (const M of partnerModels) {
+        const found = await safe(() => M.findById(ownerId).select('_id').lean());
+        if (!found) continue;
+        const patch = { isAccepting: false };
+        // FoodPartner có sẵn cơ chế chặn theo giờ
+        if (hours) { patch.blockedUntil = restoreAt; patch.blockReason = reason.slice(0, 300); }
+        await M.updateOne({ _id: ownerId }, { $set: patch });
+        return true;
+      }
+      return false;
+    },
+    async restorePenalty({ partyType, ownerId }) {
+      if (partyType === 'shipper') {
+        return !!(await safe(() => Shipper.updateOne({ _id: ownerId }, { $set: { isAccepting: true } })));
+      }
+      for (const M of partnerModels) {
+        const found = await safe(() => M.findById(ownerId).select('_id').lean());
+        if (!found) continue;
+        await M.updateOne({ _id: ownerId }, { $set: { isAccepting: true }, $unset: { blockedUntil: 1 } });
+        return true;
+      }
+      return false;
+    },
+
+    // ── Thông báo ─────────────────────────────────────────
+    async notify({ ownerType, ownerId, type, title, body, ref, refModule }) {
+      return notifyUser(ownerType, ownerId, { type, title, body, ref, refModule });
+    },
+
+    // ── Ticket gương cho màn hình admin cũ ────────────────
+    async createSupportTicket(data) {
+      if (!SupportTicket) return null;
+      return safe(() => SupportTicket.create(data));
+    },
+
+    // ── Cron ──────────────────────────────────────────────
+    async findDuePartnerCases(now) {
+      return SupportCase.find({
+        status: 'awaiting_partner',
+        partnerDeadline: { $lte: now },
+      }).limit(200).lean();
+    },
+    async findOverdueCases(now) {
+      return SupportCase.find({
+        slaOverdue: false,
+        status: { $in: ['awaiting_partner', 'pending_approval', 'escalated'] },
+        resolveBy: { $lte: now },
+      }).limit(200).lean();
+    },
+    async findPenaltyRestores(now) {
+      return SupportCase.find({
+        'penalty.level': 'suspend_24h',
+        'penalty.applied': true,
+        'penalty.restoreAt': { $lte: now },
+      }).limit(200).lean();
+    },
+  };
+}
+
+module.exports = { createMongoRepos };

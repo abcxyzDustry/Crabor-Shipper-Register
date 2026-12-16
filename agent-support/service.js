@@ -1,0 +1,527 @@
+'use strict';
+/**
+ * SERVICE - luồng xử lý khiếu nại tự động.
+ *
+ * Nguyên tắc an toàn (quan trọng hơn tính "tự động"):
+ *  1. Không có căn cứ điều khoản -> không tự quyết.
+ *  2. Không có bằng chứng mà quy định yêu cầu bằng chứng -> chờ đối tác/khách.
+ *  3. Quá ngưỡng tiền -> lập quyết định nhưng chờ admin duyệt.
+ *  4. Mỗi đơn tối đa 2 case, mỗi loại khiếu nại chỉ 1 case đang mở (chống trùng).
+ *  5. Mọi bước đều ghi event để đối soát.
+ */
+
+const { classify } = require('./classify');
+const { decide, addWorkingDays } = require('./engine');
+
+const TERMINAL = ['resolved', 'rejected', 'closed'];
+const OPEN_STATUSES = ['awaiting_partner', 'auto_applied', 'pending_approval', 'escalated'];
+
+function createService({ repos, config, clock = () => new Date(), logger = console }) {
+  const now = () => clock();
+
+  // ── 1. TẠO CASE ────────────────────────────────────────────
+  async function createCase(input) {
+    const at = now();
+    const text = String(input.text || '').trim();
+    if (!text) throw new HttpError(400, 'Thiếu nội dung khiếu nại');
+    if (text.length > 2000) throw new HttpError(400, 'Nội dung quá dài (tối đa 2000 ký tự)');
+
+    const found = await repos.findOrder({ orderId: input.orderId, module: input.module });
+    const order = found ? found.order : null;
+    const module = (found && found.module) || input.module || 'food';
+    if (input.orderId && !order) throw new HttpError(404, 'Không tìm thấy đơn hàng');
+
+    // Chủ đơn: khách chỉ khiếu nại đơn của mình
+    if (order && input.customerId && String(order.customerId || order.userId || '') !== String(input.customerId)) {
+      throw new HttpError(403, 'Đơn hàng không thuộc về tài khoản của bạn');
+    }
+
+    const cls = classify({
+      text,
+      order: { ...(order || {}), module },
+      hasEvidence: Array.isArray(input.evidenceUrls) && input.evidenceUrls.length > 0,
+      evidenceUrls: input.evidenceUrls,
+    });
+
+    // Chống trùng: mỗi đơn chỉ 1 case đang mở, và tối đa 2 case/đơn
+    if (order && order.orderId) {
+      const openCount = await repos.countCases({ orderId: order.orderId, status: { $in: OPEN_STATUSES } });
+      if (openCount > 0) throw new HttpError(409, 'Đơn này đang có khiếu nại được xử lý, vui lòng chờ kết quả');
+      const total = await repos.countCases({ orderId: order.orderId });
+      if (total >= config.maxCasesPerOrder) {
+        throw new HttpError(409, `Đơn này đã gửi hỗ trợ ${total} lần, vui lòng liên hệ hotline nếu cần thêm`);
+      }
+    }
+
+    const party = await repos.findParty({
+      module,
+      partnerId: order && order.partnerId,
+      shipperId: order && (order.shipperId || order.shipperReturnId),
+    });
+
+    const since = new Date(at.getTime() - config.repeatWindowDays * 86400e3);
+    const repeatCount = party && party.doc
+      ? await repos.countRecentCases({ ownerId: party.doc._id, since })
+      : 0;
+
+    const decision = decide({
+      order: order || {},
+      party: party ? party.doc : null,
+      classification: cls,
+      complaint: {
+        text,
+        hasEvidence: cls.hasEvidence,
+        evidenceUrls: input.evidenceUrls || [],
+        claimedItemValue: input.claimedItemValue,
+      },
+      config,
+      repeatCount,
+      now: at,
+    });
+
+    const caseId = 'CASE-' + at.getTime().toString(36).toUpperCase()
+      + Math.random().toString(36).slice(2, 6).toUpperCase();
+
+    let status;
+    if (decision.autoApply) status = 'auto_applied';
+    else if (decision.escalate) status = 'escalated';
+    else if (decision.needPartnerResponse) status = 'awaiting_partner';
+    else status = 'pending_approval';
+    // Case nghiêm trọng vẫn được xử lý ngay cho khách nhưng cần người xem lại
+    const needsReview = !!decision.escalate;
+
+    const partnerDeadline = decision.needPartnerResponse
+      ? new Date(at.getTime() + decision.partnerWindowHours * 3600e3)
+      : null;
+
+    const row = await repos.saveCase({
+      caseId,
+      module,
+      issueType: decision.issueType,
+      severity: decision.severity,
+      confidence: decision.confidence,
+      orderId: order ? order.orderId : (input.orderId || ''),
+      orderRef: order ? order._id : null,
+      customerId: (order && order.customerId) || input.customerId || null,
+      partnerId: party ? party.doc._id : (order && order.partnerId) || null,
+      partnerType: party ? party.type : null,
+      shipperId: (order && order.shipperId) || null,
+      text,
+      evidenceUrls: input.evidenceUrls || [],
+      hasEvidence: cls.hasEvidence,
+      claimedItemValue: Number(input.claimedItemValue) || 0,
+      classification: { matches: cls.matches, escalateReasons: cls.escalateReasons, module },
+      decision: {
+        liableParty: decision.liableParty,
+        refund: decision.refund,
+        deduction: decision.deduction,
+        penalty: decision.penalty,
+        flags: decision.flags,
+        citations: decision.citations,
+        withinWindow: decision.withinWindow,
+        workingDaysOld: decision.workingDaysOld,
+        autoApply: decision.autoApply,
+      },
+      status,
+      refund: { amount: decision.refund.amount, route: decision.refund.route, status: decision.refund.amount > 0 ? 'pending' : 'none' },
+      deduction: { from: decision.deduction.from, amount: decision.deduction.amount, status: 'none' },
+      penalty: { level: decision.penalty.level, applied: false, note: decision.penalty.label },
+      receivedAt: at,
+      partnerDeadline,
+      confirmBy: decision.confirmBy,
+      resolveBy: decision.resolveBy,
+      source: input.source || 'app',
+      aiDraftReply: decision.customerMessage,
+      needsReview,
+    });
+
+    await repos.addEvent({
+      caseId, type: 'created', actor: input.actor || 'agent',
+      message: `Tiếp nhận khiếu nại: ${decision.issueType} (${decision.confidence})`,
+      meta: { matches: cls.matches, escalateReasons: cls.escalateReasons }, at,
+    });
+    await repos.addEvent({
+      caseId, type: 'decided', actor: 'agent',
+      message: `Đề xuất: ${decision.liableParty} chịu trách nhiệm, hoàn ${decision.refund.amount}đ, ${decision.penalty.label}`,
+      meta: { flags: decision.flags, citations: decision.citations.map((c) => c.id) }, at,
+    });
+
+    // Ticket gương để admin thấy trong màn hình hỗ trợ cũ
+    if (config.mirrorToSupportTicket) {
+      const ticket = await repos.createSupportTicket({
+        userId: (order && order.customerId) || input.customerId || null,
+        role: 'customer',
+        orderId: row.orderId,
+        type: 'complaint',
+        category: decision.issueType,
+        message: `[${caseId}] ${text}`.slice(0, 1000),
+        priority: decision.severity === 'critical' ? 'urgent' : decision.severity === 'high' ? 'high' : 'medium',
+        aiReply: decision.customerMessage,
+        status: decision.escalate ? 'in_progress' : 'open',
+      });
+      if (ticket && ticket._id) await repos.updateCase(caseId, { supportTicketId: ticket._id });
+    }
+
+    // Thông báo đối tác (push app đối tác) + khách.
+    // Case tự áp dụng thì khách chỉ nhận 1 thông báo kết quả (tránh bắn 2 lần).
+    await notifyPartner(row, decision, at);
+    if (!decision.autoApply) await notifyCustomer(row, decision, at);
+
+    // Tự áp dụng ngay nếu đủ căn cứ
+    if (status === 'auto_applied') {
+      const applied = await applyDecision({ caseId, actor: 'agent', reason: 'auto' });
+      const fresh = (await repos.getCase(caseId)) || row;
+      return { ...(fresh.toObject ? fresh.toObject() : fresh), decision, result: applied.result };
+    }
+
+    const plain = row.toObject ? row.toObject() : row;
+    return { ...plain, decision };
+  }
+
+  // ── 2. ÁP DỤNG QUYẾT ĐỊNH ─────────────────────────────────
+  async function applyDecision({ caseId, actor = 'agent', reason = 'manual', override = null }) {
+    const at = now();
+    const row = await repos.getCase(caseId);
+    if (!row) throw new HttpError(404, 'Không tìm thấy case');
+    if (TERMINAL.includes(row.status)) {
+      return { case: row, skipped: 'case_da_dong' };
+    }
+
+    const refundAmount = override && override.refundAmount != null
+      ? Math.max(0, Number(override.refundAmount))
+      : Number(row.refund && row.refund.amount || 0);
+    const refundRoute = (override && override.refundRoute) || (row.refund && row.refund.route) || 'none';
+    const deductionAmount = override && override.deductionAmount != null
+      ? Math.max(0, Number(override.deductionAmount))
+      : Number(row.deduction && row.deduction.amount || 0);
+    const deductionFrom = (row.deduction && row.deduction.from) || null;
+
+    // Chủ thể chịu khấu trừ / xử lý: nếu lỗi thuộc shipper thì trừ đúng shipper
+    // của đơn, không trừ nhầm quán (đơn đồ ăn có cả partnerId và shipperId).
+    const liableOwner = (() => {
+      if (deductionFrom === 'shipper') {
+        const id = row.shipperId || (row.partnerType === 'shipper' ? row.partnerId : null);
+        return id ? { id, type: 'shipper' } : null;
+      }
+      if (deductionFrom === 'partner') {
+        return row.partnerId ? { id: row.partnerId, type: 'partner' } : null;
+      }
+      return null;
+    })();
+
+    const result = { refund: null, deduction: null, penalty: null };
+
+    // 2a. Hoàn tiền cho khách
+    if (refundAmount > 0 && row.customerId) {
+      if (refundRoute === 'wallet') {
+        try {
+          await repos.creditWallet({
+            ownerId: row.customerId, ownerType: 'user', amount: refundAmount,
+            ref: row.orderId || caseId,
+            note: `Hoàn tiền khiếu nại ${caseId} (${row.issueType})`,
+          });
+          result.refund = { status: 'credited', amount: refundAmount };
+          await repos.updateCase(caseId, { 'refund.status': 'credited', 'refund.txRef': caseId });
+          await repos.addEvent({ caseId, type: 'refunded', actor, message: `Đã hoàn ${refundAmount}đ vào ví CRABOR`, meta: { route: 'wallet' }, at });
+        } catch (e) {
+          result.refund = { status: 'failed', error: e.message };
+          await repos.updateCase(caseId, { 'refund.status': 'failed', 'refund.note': e.message });
+          await repos.addEvent({ caseId, type: 'error', actor: 'system', message: 'Hoàn ví lỗi: ' + e.message, at });
+        }
+      } else if (refundRoute === 'none') {
+        result.refund = { status: 'none', reason: 'cod_chua_thu_tien' };
+        await repos.updateCase(caseId, { 'refund.status': 'none', 'refund.note': 'Đơn COD chưa thu tiền, không phát sinh khoản hoàn (PL-VIII-3)' });
+      } else {
+        // MoMo / PayOS / SePay / chuyển khoản / BNPL: hoàn về đúng phương thức ban đầu
+        const rec = await repos.createRefund({
+          caseId, orderId: row.orderId, customerId: row.customerId,
+          amount: refundAmount, method: refundRoute,
+          status: 'pending_transfer',
+          note: `Hoàn về phương thức ban đầu theo PL-VIII-3 (${row.issueType})`,
+        });
+        result.refund = { status: 'manual_required', amount: refundAmount, refundId: rec && rec._id };
+        await repos.updateCase(caseId, {
+          'refund.status': 'manual_required',
+          'refund.txRef': rec && rec._id ? String(rec._id) : caseId,
+        });
+        await repos.addEvent({
+          caseId, type: 'refunded', actor,
+          message: `Lập lệnh hoàn ${refundAmount}đ về ${refundRoute}, chờ kế toán chuyển`,
+          meta: { route: refundRoute }, at,
+        });
+      }
+    }
+
+    // 2b. Khấu trừ bên chịu trách nhiệm (DT-7.2, DT-7.3)
+    if (deductionAmount > 0 && liableOwner) {
+      const ownerType = liableOwner.type;
+      try {
+        const balance = await repos.getWalletBalance({ ownerId: liableOwner.id, ownerType });
+        if (balance >= deductionAmount) {
+          await repos.debitWallet({
+            ownerId: liableOwner.id, ownerType, amount: deductionAmount,
+            ref: caseId, note: `Khấu trừ khiếu nại ${caseId} (${row.issueType})`,
+          });
+          result.deduction = { status: 'debited', amount: deductionAmount };
+          await repos.updateCase(caseId, { 'deduction.status': 'debited', 'deduction.ref': caseId });
+          await repos.addEvent({ caseId, type: 'deducted', actor, message: `Đã khấu trừ ${deductionAmount}đ từ ví ${ownerType}`, at });
+        } else {
+          const rec = await repos.createDeduction({
+            caseId, ownerId: liableOwner.id, ownerType,
+            amount: deductionAmount, status: 'pending',
+            reason: `Khiếu nại ${row.issueType} đơn ${row.orderId}`,
+            statementRef: 'STMT-' + at.toISOString().slice(0, 10),
+          });
+          result.deduction = { status: 'pending_statement', amount: deductionAmount, deductionId: rec && rec._id };
+          await repos.updateCase(caseId, { 'deduction.status': 'pending_statement', 'deduction.ref': rec && rec._id ? String(rec._id) : caseId });
+          await repos.addEvent({
+            caseId, type: 'deducted', actor,
+            message: `Ví không đủ: ghi nợ ${deductionAmount}đ vào bảng kê đối soát kế tiếp (DT-7.3)`, at,
+          });
+        }
+      } catch (e) {
+        result.deduction = { status: 'failed', error: e.message };
+        await repos.updateCase(caseId, { 'deduction.status': 'failed' });
+        await repos.addEvent({ caseId, type: 'error', actor: 'system', message: 'Khấu trừ lỗi: ' + e.message, at });
+      }
+    }
+
+    // 2c. Mức xử lý vi phạm (có chốt an toàn)
+    const wanted = (row.penalty && row.penalty.level) || 'none';
+    let effective = wanted;
+    const hasEvidence = !!row.hasEvidence || !!(row.evidenceUrls && row.evidenceUrls.length);
+    const repeat = Number(row.decision && row.decision.penalty && row.decision.penalty.repeatCount || 0);
+    if (wanted === 'suspend_review' && !hasEvidence && repeat < config.repeatSuspendAt) {
+      // Không đủ bằng chứng để tạm ngưng ngay: hạ xuống cảnh cáo, chờ admin
+      effective = 'warning';
+      await repos.addEvent({
+        caseId, type: 'escalated', actor: 'agent',
+        message: 'Đề xuất tạm ngưng nhưng thiếu bằng chứng: hạ xuống cảnh cáo, chuyển admin xem xét', at,
+      });
+    }
+    if (effective !== 'none' && liableOwner) {
+      const restoreAt = effective === 'suspend_24h'
+        ? new Date(at.getTime() + config.suspendHours * 3600e3) : null;
+      try {
+        await repos.applyPenalty({
+          module: row.module,
+          partyType: liableOwner.type,
+          ownerId: liableOwner.id,
+          level: effective,
+          reason: `${row.issueType} (${caseId})`,
+          hours: effective === 'suspend_24h' ? config.suspendHours : null,
+          restoreAt,
+        });
+        result.penalty = { level: effective, applied: true, restoreAt };
+        await repos.updateCase(caseId, {
+          'penalty.level': effective, 'penalty.applied': true,
+          'penalty.note': effective, 'penalty.restoreAt': restoreAt,
+        });
+        await repos.addEvent({ caseId, type: 'penalty', actor, message: `Áp dụng: ${effective}`, meta: { restoreAt }, at });
+      } catch (e) {
+        result.penalty = { level: effective, applied: false, error: e.message };
+      }
+    }
+
+    // 2d. Đóng case
+    const patch = {
+      status: 'resolved',
+      resolvedAt: at,
+      'decision.appliedAt': at,
+      'decision.appliedBy': actor,
+      'decision.applyReason': reason,
+    };
+    if (result.refund && result.refund.status === 'manual_required') patch['refund.status'] = 'manual_required';
+    const updated = await repos.updateCase(caseId, patch);
+    await repos.addEvent({
+      caseId, type: 'resolved', actor,
+      message: `Kết thúc: hoàn ${refundAmount}đ (${refundRoute}), khấu trừ ${deductionAmount}đ, xử lý ${effective}`,
+      meta: { result }, at,
+    });
+
+    // Thông báo kết quả cho khách + đối tác
+    const fresh = (await repos.getCase(caseId)) || row;
+    await notifyResolved(fresh, result, at);
+
+    return { case: updated || fresh, result };
+  }
+
+  // ── 3. ĐỐI TÁC PHẢN HỒI / GỬI BẰNG CHỨNG (DT-6.4) ─────────
+  async function partnerRespond({ caseId, text, evidenceUrls = [], by = 'partner' }) {
+    const at = now();
+    const row = await repos.getCase(caseId);
+    if (!row) throw new HttpError(404, 'Không tìm thấy case');
+    if (TERMINAL.includes(row.status)) throw new HttpError(409, 'Case đã kết thúc, không thể phản hồi');
+
+    await repos.updateCase(caseId, {
+      partnerResponse: { text: String(text || '').slice(0, 2000), evidenceUrls, at, by },
+      status: 'escalated',
+    });
+    await repos.addEvent({
+      caseId, type: 'partner_responded', actor: 'partner',
+      message: `Đối tác phản hồi (${evidenceUrls.length} ảnh): ${String(text || '').slice(0, 300)}`,
+      meta: { evidenceUrls }, at,
+    });
+    return repos.getCase(caseId);
+  }
+
+  // ── 4. ADMIN QUYẾT ────────────────────────────────────────
+  async function adminDecide({ caseId, action, note = '', by = 'admin', override = null }) {
+    const at = now();
+    const row = await repos.getCase(caseId);
+    if (!row) throw new HttpError(404, 'Không tìm thấy case');
+
+    if (action === 'reject') {
+      await repos.updateCase(caseId, {
+        status: 'rejected', resolvedAt: at,
+        adminDecision: { by, action, note, at },
+        'refund.status': 'none', 'deduction.status': 'none',
+      });
+      await repos.addEvent({ caseId, type: 'resolved', actor: 'admin', message: `Từ chối khiếu nại: ${note}`.slice(0, 500), at });
+      const fresh = await repos.getCase(caseId);
+      await notifyCustomer(fresh, {
+        customerMessage: 'CRABOR đã kiểm tra lại đơn hàng và bằng chứng. Theo Chính sách hoàn tiền (Phần VIII), đơn đã được giao đúng mô tả và đúng chất lượng nên chưa có căn cứ hoàn tiền. Nếu bạn có thêm ảnh hoặc thông tin mới, vui lòng phản hồi trong ứng dụng để CRABOR xem xét lại.',
+        refund: { amount: 0 },
+      }, at);
+      return fresh;
+    }
+
+    await repos.updateCase(caseId, { adminDecision: { by, action, note, at } });
+    return applyDecision({ caseId, actor: 'admin:' + by, reason: 'admin_' + action, override });
+  }
+
+  // ── 5. CRON: hết hạn phản hồi, quá SLA, khôi phục tạm ngưng ──
+  async function tick() {
+    const at = now();
+    const out = { expired: [], overdue: [], restored: [] };
+
+    const due = await repos.findDuePartnerCases(at);
+    for (const row of due) {
+      try {
+        await repos.addEvent({
+          caseId: row.caseId, type: 'partner_timeout', actor: 'system',
+          message: `Đối tác không phản hồi trong ${config.partnerResponseHours}h, quyết định có hiệu lực (DT-6.4)`, at,
+        });
+        await applyDecision({ caseId: row.caseId, actor: 'agent', reason: 'partner_timeout' });
+        out.expired.push(row.caseId);
+      } catch (e) { logger.error('[SupportAgent] apply sau timeout lỗi', row.caseId, e.message); }
+    }
+
+    const overdue = await repos.findOverdueCases(at);
+    for (const row of overdue) {
+      await repos.updateCase(row.caseId, { slaOverdue: true });
+      await repos.addEvent({
+        caseId: row.caseId, type: 'sla_overdue', actor: 'system',
+        message: `Quá hạn xử lý ${config.slaWorkingDays} ngày làm việc (DT-6.3), cần admin xử lý`, at,
+      });
+      out.overdue.push(row.caseId);
+    }
+
+    const restores = await repos.findPenaltyRestores(at);
+    for (const row of restores) {
+      try {
+        await repos.restorePenalty({ partyType: row.partnerType || 'partner', ownerId: row.partnerId });
+        await repos.updateCase(row.caseId, { 'penalty.applied': false, 'penalty.restoreAt': null });
+        await repos.addEvent({ caseId: row.caseId, type: 'penalty_restored', actor: 'system', message: 'Hết thời hạn tạm ngưng, mở lại nhận đơn', at });
+        out.restored.push(row.caseId);
+      } catch (e) { logger.error('[SupportAgent] restore penalty lỗi', row.caseId, e.message); }
+    }
+
+    return out;
+  }
+
+  // ── Thông báo ─────────────────────────────────────────────
+  async function notifyPartner(row, decision, at) {
+    const targets = [];
+    if (row.partnerId) {
+      targets.push({ ownerType: row.partnerType === 'shipper' ? 'shipper' : 'partner', ownerId: row.partnerId });
+    }
+    // Lỗi thuộc shipper thì shipper của đơn cũng phải nhận thông báo
+    if (decision.liableParty === 'shipper' && row.shipperId
+      && String(row.shipperId) !== String(row.partnerId)) {
+      targets.push({ ownerType: 'shipper', ownerId: row.shipperId });
+    }
+    if (!targets.length) return;
+    const title = decision.severity === 'critical'
+      ? 'Khiếu nại nghiêm trọng từ khách'
+      : 'Có khiếu nại mới cần phản hồi';
+    const body = [
+      decision.partnerMessage,
+      decision.deduction.amount > 0 ? `Khấu trừ dự kiến: ${fmt(decision.deduction.amount)} (Điều 7.2, 7.3).` : '',
+      decision.needPartnerResponse ? `Bạn có ${decision.partnerWindowHours} giờ để gửi bằng chứng trong ứng dụng.` : '',
+    ].filter(Boolean).join(' ').slice(0, 500);
+    for (const t of targets) {
+      try {
+        await repos.notify({
+          ownerType: t.ownerType, ownerId: t.ownerId, type: 'support_case',
+          title, body, ref: row.caseId, refModule: row.module,
+        });
+        await repos.addEvent({ caseId: row.caseId, type: 'notified', actor: 'agent', message: `Đã push tới app ${t.ownerType}`, meta: { title }, at });
+      } catch (e) {
+        await repos.addEvent({ caseId: row.caseId, type: 'error', actor: 'system', message: 'Push đối tác lỗi: ' + e.message, at });
+      }
+    }
+  }
+
+  async function notifyCustomer(row, decision, at) {
+    if (!row.customerId) return;
+    const title = decision.refund && decision.refund.amount > 0
+      ? 'CRABOR đã xử lý khiếu nại của bạn'
+      : 'CRABOR đã ghi nhận khiếu nại';
+    try {
+      await repos.notify({
+        ownerType: 'user', ownerId: row.customerId, type: 'support_case',
+        title, body: String(decision.customerMessage || '').slice(0, 500),
+        ref: row.caseId, refModule: row.module,
+      });
+    } catch (e) { /* push khách lỗi không chặn luồng */ }
+  }
+
+  async function notifyResolved(row, result, at) {
+    const amount = result.refund && result.refund.amount || 0;
+    const lines = [];
+    if (amount > 0) {
+      lines.push(result.refund.status === 'credited'
+        ? `CRABOR đã hoàn ${fmt(amount)} vào ví CRABOR của bạn.`
+        : `CRABOR đã lập lệnh hoàn ${fmt(amount)} về phương thức thanh toán ban đầu, thời gian 5 đến 10 ngày làm việc (Phần VIII Chính sách nền tảng).`);
+    }
+    if (result.deduction && result.deduction.amount > 0) {
+      lines.push(`Khoản ${fmt(result.deduction.amount)} được khấu trừ vào bảng kê đối soát của bên chịu trách nhiệm theo Điều 7.2, 7.3 Thỏa thuận hợp tác.`);
+    }
+    if (result.penalty && result.penalty.applied) {
+      lines.push(`Mức xử lý với bên chịu trách nhiệm: ${result.penalty.level}.`);
+    }
+    const summary = lines.join(' ') || 'CRABOR đã xử lý xong khiếu nại.';
+
+    if (row.customerId) {
+      try {
+        await repos.notify({
+          ownerType: 'user', ownerId: row.customerId, type: 'support_case',
+          title: 'Kết quả xử lý khiếu nại', body: summary.slice(0, 500),
+          ref: row.caseId, refModule: row.module,
+        });
+      } catch (e) { /* ignore */ }
+    }
+    if (row.partnerId && (result.deduction || result.penalty)) {
+      const ownerType = row.partnerType === 'shipper' ? 'shipper' : 'partner';
+      try {
+        await repos.notify({
+          ownerType, ownerId: row.partnerId, type: 'support_case',
+          title: 'Bảng kê điều chỉnh từ khiếu nại', body: summary.slice(0, 500),
+          ref: row.caseId, refModule: row.module,
+        });
+      } catch (e) { /* ignore */ }
+    }
+    await repos.addEvent({ caseId: row.caseId, type: 'notified', actor: 'agent', message: 'Đã gửi kết quả cho khách và đối tác', at });
+  }
+
+  return { createCase, applyDecision, partnerRespond, adminDecide, tick };
+}
+
+function fmt(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; }
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+module.exports = { createService, HttpError };
