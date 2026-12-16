@@ -10977,8 +10977,8 @@ const REQUIRE_PREAUTH = process.env.REQUIRE_PREAUTH === '1';
 app.post("/api/auth/login-form", async (req, res) => {
   try {
     // App gửi lên field thứ nhất là email (có thể là SĐT hoặc email)
-    const identifier = (req.body.email || req.body.identifier || "").trim();
-    const password   = req.body.password;
+    const identifier = String(req.body.email || req.body.identifier || "").trim();
+    const password   = typeof req.body.password === 'string' ? req.body.password : '';
     const preAuthToken = req.body.preAuthToken;
     const requirePreAuth = REQUIRE_PREAUTH || !!preAuthToken;
     if (!identifier || !password)
@@ -13501,9 +13501,10 @@ app.post("/api/partner/set-password", async (req, res) => {
 // Đăng nhập bằng mật khẩu
 app.post("/api/partner/login", async (req, res) => {
   try {
-    const { phone, email, password, preAuthToken } = req.body;
+    const { phone, email, preAuthToken } = req.body || {};
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) return res.status(400).json({ success: false, message: "Thiếu mật khẩu" });
-    const query = phone ? { phone: normalizePhone(phone) } : { email: email?.toLowerCase().trim() };
+    const query = (typeof phone === 'string' && phone) ? { phone: normalizePhone(phone) } : { email: typeof email === 'string' ? email.toLowerCase().trim() : '' };
     const models = [
       { model: GiatLa, module: "giat_la" },
       { model: GiupViec, module: "giup_viec" },
@@ -13574,7 +13575,7 @@ app.post("/api/auth/logout", (req, res) => {
 // POST /api/auth/admin-login
 app.post("/api/auth/admin-login", requireApp, async (req, res) => {
   try {
-    const { username, password } = req.body;
+    const { username, password } = { username: String(req.body?.username || ''), password: typeof req.body?.password === 'string' ? req.body.password : '' };
     const admin = await Admin.findOne({ username });
     if (!admin) return res.status(401).json({ success: false, message: "Sai tên đăng nhập" });
     const bcrypt = require("bcryptjs");
@@ -13699,8 +13700,8 @@ app.get("/api/products", async (req, res) => {
   try {
     const { category, partnerId, available = true, page = 1, limit = 30, q } = req.query;
     const filter = {};
-    if (category)  filter.category  = category;
-    if (partnerId) filter.partnerId = partnerId;
+    if (typeof category === 'string' && category)  filter.category  = category;
+    if (typeof partnerId === 'string' && partnerId && mongoose.isValidObjectId(partnerId)) filter.partnerId = partnerId;
     if (available !== "all") filter.available = available === "true";
     if (q) filter.name = new RegExp(escRe(q), "i");
 
@@ -17253,9 +17254,10 @@ app.post("/api/shipper/check-account", async (req, res) => {
 // POST /api/shipper/login — đăng nhập bằng password
 app.post("/api/shipper/login", async (req, res) => {
   try {
-    const { phone, email, password, preAuthToken } = req.body;
+    const { phone, email, preAuthToken } = req.body || {};
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) return res.status(400).json({ success: false, message: "Thiếu mật khẩu" });
-    const query = phone ? { phone: normalizePhone(phone) } : { email: email?.toLowerCase().trim() };
+    const query = (typeof phone === 'string' && phone) ? { phone: normalizePhone(phone) } : { email: typeof email === 'string' ? email.toLowerCase().trim() : '' };
     const shipper = await Shipper.findOne(query);
     const bcrypt  = require("bcryptjs");
     if (!shipper || !shipper.password) {
@@ -17957,8 +17959,8 @@ app.get("/api/food-partners", async (req, res) => {
   try {
     const { district, category, search, limit = 20, skip = 0 } = req.query;
     const q = { status: "approved" };
-    if (district) q.district = district;
-    if (category) q.categories = category;
+    if (typeof district === 'string' && district) q.district = district;
+    if (typeof category === 'string' && category) q.categories = category;
     if (search) q.bizName = { $regex: escRe(search), $options: "i" };
     const partners = await FoodPartner.find(q)
       .select("_id registerId bizName address district categories openTime closeTime avatar coverImage rating totalOrders description")
