@@ -33,6 +33,7 @@ function build(mongoose) {
       type: String,
       enum: [
         'awaiting_partner',   // đã thông báo đối tác, chờ phản hồi 24h (DT-6.4)
+        'applying',           // đang thi hành tiền (claim nguyên tử, chống áp trùng)
         'auto_applied',       // agent tự áp dụng ngay
         'pending_approval',   // có quyết định nhưng chờ admin duyệt
         'escalated',          // chuyển người thật

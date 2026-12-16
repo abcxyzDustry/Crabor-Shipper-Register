@@ -29,7 +29,17 @@ function createRoutes({ service, repos, config, io, logger = console }) {
 
   const isAdmin = (req) => {
     try {
-      return !!(req.session && (req.session.isAdmin || req.session.adminId || req.session.previewViewer === false && req.session.admin === true));
+      const s = req.session;
+      if (!s) return false;
+      // Tài khoản viewer (Bộ Công Thương) chỉ-xem: role 'viewer' bị chặn ghi
+      // bất kể adminId còn sót trong phiên. Cờ previewViewer cũng vậy, trừ khi
+      // phiên đã có tài khoản thật (đăng nhập customer/shipper/partner/admin
+      // thật) thì cờ preview hết hiệu lực — khớp logic ở server.js.
+      if (s.role === 'viewer') return false;
+      const hasRealAccount = !!(s.userId || s.shipperId || s.partnerId
+        || (s.adminId && s.role && s.role !== 'viewer'));
+      if (s.previewViewer && !hasRealAccount) return false;
+      return !!(s.isAdmin || s.adminId || s.admin === true);
     } catch (_) { return false; }
   };
 

@@ -17,7 +17,7 @@ const { createAgentDecider } = require('./agent-bridge');
 const { validateDecision } = require('./validate-decision');
 
 const TERMINAL = ['resolved', 'rejected', 'closed'];
-const OPEN_STATUSES = ['awaiting_partner', 'auto_applied', 'pending_approval', 'escalated'];
+const OPEN_STATUSES = ['awaiting_partner', 'applying', 'auto_applied', 'pending_approval', 'escalated'];
 
 function createService({ repos, config, clock = () => new Date(), logger = console, fetchImpl = null, agentDecider = null }) {
   // Bộ quyết định: Superagent (Claude) là chính; bộ luật nội bộ dựng khung an toàn
@@ -255,19 +255,49 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
   // ── 2. ÁP DỤNG QUYẾT ĐỊNH ─────────────────────────────────
   async function applyDecision({ caseId, actor = 'agent', reason = 'manual', override = null }) {
     const at = now();
-    const row = await repos.getCase(caseId);
+    let row = await repos.getCase(caseId);
     if (!row) throw new HttpError(404, 'Không tìm thấy case');
     if (TERMINAL.includes(row.status)) {
       return { case: row, skipped: 'case_da_dong' };
     }
 
-    const refundAmount = override && override.refundAmount != null
-      ? Math.max(0, Number(override.refundAmount))
-      : Number(row.refund && row.refund.amount || 0);
+    // Claim nguyên tử: chỉ một luồng được thi hành tiền trên case này. Luồng
+    // thứ hai (admin bấm duyệt trùng, tick chạy song song...) nhận null thì
+    // dừng ngay, không hoàn/khấu trừ lần hai. Case kẹt ở 'applying' quá 5
+    // phút được nhận lại; các bước tiền đã ghi xong ở lượt trước sẽ được bỏ
+    // qua ở 2a/2b/2c bên dưới.
+    if (typeof repos.claimCase === 'function') {
+      const claimed = await repos.claimCase(caseId, { at, actor });
+      if (!claimed) {
+        return { case: (await repos.getCase(caseId)) || row, skipped: 'dang_ap_dung' };
+      }
+      row = claimed;
+    }
+
+    // Kẹp tiền theo trần tuyệt đối + giá trị đơn gốc (đọc lại từ DB, không tin
+    // số override của admin/agent gửi lên). Áp dụng cho cả số đã chốt ở case
+    // lẫn override: khấu trừ không vượt khoản hoàn khi có phát sinh hoàn.
+    let orderTotal = 0;
+    try {
+      const found = repos.findOrder ? await repos.findOrder({ orderId: row.orderId, module: row.module }) : null;
+      if (found && found.order) orderTotal = orderValues(found.order).total;
+    } catch (_) { /* không đọc được đơn thì chỉ kẹp theo trần tuyệt đối */ }
+    const absMax = Number(config.absoluteMaxRefund) || 0;
+    const hardCap = Math.min(absMax > 0 ? absMax : Infinity, orderTotal > 0 ? orderTotal : Infinity);
+    const clampMoney = (v) => {
+      const n = Math.round(Number(v));
+      if (!Number.isFinite(n) || n <= 0) return 0;
+      return Number.isFinite(hardCap) ? Math.min(n, hardCap) : n;
+    };
+
+    const refundAmount = clampMoney(override && override.refundAmount != null
+      ? override.refundAmount
+      : row.refund && row.refund.amount);
     const refundRoute = (override && override.refundRoute) || (row.refund && row.refund.route) || 'none';
-    const deductionAmount = override && override.deductionAmount != null
-      ? Math.max(0, Number(override.deductionAmount))
-      : Number(row.deduction && row.deduction.amount || 0);
+    let deductionAmount = clampMoney(override && override.deductionAmount != null
+      ? override.deductionAmount
+      : row.deduction && row.deduction.amount);
+    if (refundAmount > 0 && deductionAmount > refundAmount) deductionAmount = refundAmount;
     const deductionFrom = (row.deduction && row.deduction.from) || null;
 
     // Chủ thể chịu khấu trừ / xử lý: nếu lỗi thuộc shipper thì trừ đúng shipper
@@ -285,9 +315,14 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
 
     const result = { refund: null, deduction: null, penalty: null };
 
-    // 2a. Hoàn tiền cho khách
+    // 2a. Hoàn tiền cho khách (bỏ qua nếu lượt thi hành trước đã ghi nhận xong)
     if (refundAmount > 0 && row.customerId) {
-      if (refundRoute === 'wallet') {
+      const prevRefundStatus = row.refund && row.refund.status;
+      if (prevRefundStatus === 'credited') {
+        result.refund = { status: 'credited', amount: Number(row.refund.amount) || refundAmount, skipped: true };
+      } else if (prevRefundStatus === 'manual_required' && refundRoute !== 'wallet') {
+        result.refund = { status: 'manual_required', amount: refundAmount, skipped: true };
+      } else if (refundRoute === 'wallet') {
         try {
           await repos.creditWallet({
             ownerId: row.customerId, ownerType: 'user', amount: refundAmount,
@@ -327,7 +362,15 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     }
 
     // 2b. Khấu trừ bên chịu trách nhiệm (DT-7.2, DT-7.3)
-    if (deductionAmount > 0 && liableOwner) {
+    //     Bỏ qua nếu lượt trước đã trừ ví hoặc đã ghi nợ bảng kê.
+    if (deductionAmount > 0 && liableOwner && row.deduction
+      && (row.deduction.status === 'debited' || row.deduction.status === 'pending_statement')) {
+      result.deduction = {
+        status: row.deduction.status,
+        amount: Number(row.deduction.amount) || deductionAmount,
+        skipped: true,
+      };
+    } else if (deductionAmount > 0 && liableOwner) {
       const ownerType = liableOwner.type;
       // Điều 7.2: đối tác bồi hoàn sau khi CRABOR đã chi tiền cho khách. Vì vậy chỉ
       // trừ ví ngay khi khoản hoàn đã thực sự vào ví khách (route wallet), hoặc khi
@@ -381,7 +424,9 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         message: 'Đề xuất tạm ngưng nhưng thiếu bằng chứng: hạ xuống cảnh cáo, chuyển admin xem xét', at,
       });
     }
-    if (effective !== 'none' && liableOwner) {
+    if (effective !== 'none' && liableOwner && row.penalty && row.penalty.applied) {
+      result.penalty = { level: row.penalty.level || effective, applied: true, skipped: true };
+    } else if (effective !== 'none' && liableOwner) {
       const restoreAt = effective === 'suspend_24h'
         ? new Date(at.getTime() + config.suspendHours * 3600e3) : null;
       try {
@@ -434,6 +479,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     const row = await repos.getCase(caseId);
     if (!row) throw new HttpError(404, 'Không tìm thấy case');
     if (TERMINAL.includes(row.status)) throw new HttpError(409, 'Case đã kết thúc, không thể phản hồi');
+    if (row.status === 'applying') throw new HttpError(409, 'Case đang được xử lý kết quả, vui lòng chờ ít phút');
 
     await repos.updateCase(caseId, {
       partnerResponse: { text: String(text || '').slice(0, 2000), evidenceUrls, at, by },
@@ -454,6 +500,13 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     if (!row) throw new HttpError(404, 'Không tìm thấy case');
 
     if (action === 'reject') {
+      // Đóng case cũng phải tranh claim: nếu một luồng khác đang thi hành tiền
+      // thì dừng, tránh rejected bị ghi đè thành resolved ở bước cuối.
+      if (TERMINAL.includes(row.status)) return row;
+      if (typeof repos.claimCase === 'function') {
+        const claimed = await repos.claimCase(caseId, { at, actor: 'admin:' + by });
+        if (!claimed) return (await repos.getCase(caseId)) || row;
+      }
       await repos.updateCase(caseId, {
         status: 'rejected', resolvedAt: at,
         adminDecision: { by, action, note, at },
@@ -475,7 +528,19 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
   // ── 5. CRON: hết hạn phản hồi, quá SLA, khôi phục tạm ngưng ──
   async function tick() {
     const at = now();
-    const out = { expired: [], overdue: [], restored: [] };
+    const out = { expired: [], overdue: [], restored: [], retried: [] };
+
+    // Case kẹt ở 'applying' (tiến trình chết giữa lúc thi hành tiền): nhận lại
+    // và thi hành tiếp — các bước tiền đã xong được bỏ qua nên không trùng.
+    if (typeof repos.findStaleApplyingCases === 'function') {
+      const stale = await repos.findStaleApplyingCases(new Date(at.getTime() - 5 * 60e3));
+      for (const row of stale || []) {
+        try {
+          await applyDecision({ caseId: row.caseId, actor: 'system', reason: 'retry_applying' });
+          out.retried.push(row.caseId);
+        } catch (e) { logger.error('[SupportAgent] nhận lại case applying lỗi', row.caseId, e.message); }
+      }
+    }
 
     const due = await repos.findDuePartnerCases(at);
     for (const row of due) {

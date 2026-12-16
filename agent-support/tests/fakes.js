@@ -81,6 +81,27 @@ function createFakeRepos(seed = {}) {
       for (const [k, v] of Object.entries(patch)) setPath(row, k, v);
       return row;
     },
+    // Bản giả lập của claim nguyên tử: thân hàm không await giữa lúc kiểm tra
+    // và lúc ghi nên hai lời gọi song song không thể cùng claim một case.
+    async claimCase(caseId, { at = new Date(), actor = 'agent', staleMs = 5 * 60 * 1000 } = {}) {
+      const row = db.cases.find((c) => String(c.caseId) === String(caseId));
+      if (!row) return null;
+      const open = ['awaiting_partner', 'auto_applied', 'pending_approval', 'escalated'];
+      const staleCutoff = at.getTime() - staleMs;
+      const applyingAt = row.decision && row.decision.applyingAt ? new Date(row.decision.applyingAt).getTime() : 0;
+      const reclaimable = row.status === 'applying' && applyingAt > 0 && applyingAt < staleCutoff;
+      if (!open.includes(row.status) && !reclaimable) return null;
+      row.status = 'applying';
+      if (!row.decision || typeof row.decision !== 'object') row.decision = {};
+      row.decision.applyingAt = at;
+      row.decision.applyingBy = actor;
+      return row;
+    },
+    async findStaleApplyingCases(staleBefore) {
+      return db.cases.filter((c) => c.status === 'applying'
+        && c.decision && c.decision.applyingAt
+        && new Date(c.decision.applyingAt) < new Date(staleBefore));
+    },
     async listCases(filter = {}, { limit = 50, skip = 0 } = {}) {
       return db.cases.filter((c) => matches(c, filter)).slice(skip, skip + limit);
     },

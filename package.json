@@ -8,7 +8,7 @@
     "dev": "nodemon server.js",
     "migrate:cloudinary": "node scripts/migrate-cloudinary.js",
     "test": "echo \"No tests yet\"",
-    "test:agent": "node --test agent-support/tests/"
+    "test:agent": "node --test \"agent-support/tests/*.test.js\""
   },
   "dependencies": {
     "@payos/node": "^1.0.5",

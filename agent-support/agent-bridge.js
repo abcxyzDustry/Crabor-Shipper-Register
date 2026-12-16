@@ -7,10 +7,14 @@
  * Coco chỉ còn là chatbot.
  *
  * Cấu hình (.env):
- *   SUPERAGENT_API_URL=https://api.base44.com/api/agents/<agent_id>
- *   SUPERAGENT_API_KEY=<khóa API của agent>
+ *   SUPERAGENT_API_URL=https://app.base44.com/api/agents/<agent_id>
+ *   SUPERAGENT_API_KEY=<personal access token của agent>
  *   SUPERAGENT_CONVERSATION_ID=default
  *   SUPERAGENT_TIMEOUT_MS=45000
+ *
+ * Chuẩn API thực tế của Base44 (đã kiểm chứng trực tiếp): khóa gửi qua
+ * header "Authorization: Bearer <token>" (gửi kèm header api_key sẽ bị
+ * 401), body là {"content": "<tin nhắn>"} (field "message" bị 422).
  */
 
 const { CLAUSES, ISSUES, ISSUE_LABELS } = require('./policy-book');
@@ -148,8 +152,53 @@ function extractText(payload) {
   ];
   for (const p of paths) {
     if (typeof p === 'string' && p.trim()) return p;
+    if (Array.isArray(p)) {
+      const joined = p.map((part) => {
+        if (typeof part === 'string') return part;
+        if (part && typeof part === 'object') return String(part.text || part.content || '');
+        return '';
+      }).join('').trim();
+      if (joined) return joined;
+    }
   }
   try { return JSON.stringify(payload); } catch (_) { return ''; }
+}
+
+// Base44 không có conversation mang tên 'default': phải gọi POST
+// /conversations để lấy id thật (trả về conversation trực tiếp của agent).
+// Cache theo apiUrl trong bộ nhớ tiến trình; cấu hình sẵn id cụ thể trong
+// SUPERAGENT_CONVERSATION_ID thì dùng luôn, không cần tạo.
+const conversationCache = new Map();
+
+function conversationIdFrom(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const id = payload.id || payload._id
+    || (payload.data && (payload.data.id || payload.data._id)) || null;
+  return id ? String(id) : null;
+}
+
+async function resolveConversationId(agent, doFetch, signal) {
+  const configured = String(agent.conversationId || 'default');
+  if (configured !== 'default') return configured;
+  const cached = conversationCache.get(agent.apiUrl);
+  if (cached) return cached;
+  try {
+    const res = await doFetch(`${agent.apiUrl}/conversations`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${agent.apiKey}` },
+      body: JSON.stringify({}),
+      signal,
+    });
+    const text = await res.text();
+    let payload = null;
+    try { payload = JSON.parse(text); } catch (_) { payload = null; }
+    const id = conversationIdFrom(payload);
+    if (id) {
+      conversationCache.set(agent.apiUrl, id);
+      return id;
+    }
+  } catch (_) { /* rơi xuống dùng id cấu hình bên dưới */ }
+  return configured;
 }
 
 async function askAgent({ prompt, config, fetchImpl, logger }) {
@@ -158,20 +207,41 @@ async function askAgent({ prompt, config, fetchImpl, logger }) {
   if (!doFetch) throw new Error('Môi trường không có fetch');
   if (!agent.apiUrl || !agent.apiKey) throw new Error('Chưa cấu hình SUPERAGENT_API_URL / SUPERAGENT_API_KEY');
 
-  const url = `${agent.apiUrl}/conversations/${encodeURIComponent(agent.conversationId || 'default')}/messages`;
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), agent.timeoutMs || 45000) : null;
   const started = Date.now();
-  try {
+  const signal = ctrl ? ctrl.signal : undefined;
+
+  const postMessage = async (conversationId) => {
+    const url = `${agent.apiUrl}/conversations/${encodeURIComponent(conversationId)}/messages`;
     const res = await doFetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', api_key: agent.apiKey },
-      body: JSON.stringify({ message: prompt }),
-      signal: ctrl ? ctrl.signal : undefined,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${agent.apiKey}` },
+      body: JSON.stringify({ content: prompt }),
+      signal,
     });
     const bodyText = await res.text();
     let payload = null;
     try { payload = JSON.parse(bodyText); } catch (_) { payload = bodyText; }
+    return { res, bodyText, payload };
+  };
+
+  try {
+    let conversationId = await resolveConversationId(agent, doFetch, signal);
+    let { res, bodyText, payload } = await postMessage(conversationId);
+
+    // Conversation không tồn tại (id cấu hình sai/hết hạn): tạo mới và thử lại một lần.
+    if (!res.ok && res.status === 404 && /conversation not found/i.test(String(bodyText))) {
+      conversationCache.delete(agent.apiUrl);
+      const fresh = await resolveConversationId(
+        { ...agent, conversationId: 'default' }, doFetch, signal,
+      );
+      if (fresh && fresh !== conversationId) {
+        conversationId = fresh;
+        ({ res, bodyText, payload } = await postMessage(conversationId));
+      }
+    }
+
     if (!res.ok) {
       const err = new Error(`Superagent API ${res.status}: ${String(bodyText).slice(0, 300)}`);
       err.status = res.status;

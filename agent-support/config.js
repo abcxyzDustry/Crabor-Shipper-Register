@@ -61,7 +61,7 @@ const config = {
   // Coco AI / Groq KHÔNG tham gia xử lý khiếu nại, chỉ làm chatbot.
   decider: (process.env.SUPPORT_DECIDER || 'agent').toLowerCase(),
   agent: {
-    // Ví dụ: https://api.base44.com/api/agents/6a46f596dfbda4d8cd8a1016
+    // Ví dụ: https://app.base44.com/api/agents/6a46f596dfbda4d8cd8a1016
     apiUrl: (process.env.SUPERAGENT_API_URL || '').replace(/\/+$/, ''),
     apiKey: process.env.SUPERAGENT_API_KEY || '',
     conversationId: process.env.SUPERAGENT_CONVERSATION_ID || 'default',

@@ -68,6 +68,31 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
     async updateCase(caseId, patch) {
       return SupportCase.findOneAndUpdate({ caseId }, { $set: patch }, { new: true });
     },
+    // Claim nguyên tử trước khi áp dụng tiền: chỉ đúng một luồng chuyển được
+    // case sang 'applying'. Case 'applying' quá hạn stale (mặc định 5 phút,
+    // tiến trình chết giữa chừng) được nhận lại — service tự bỏ qua các bước
+    // tiền đã ghi nhận xong (refund credited / deduction đã ghi) nên không
+    // hoàn/khấu trừ trùng.
+    async claimCase(caseId, { at = new Date(), actor = 'agent', staleMs = 5 * 60 * 1000 } = {}) {
+      const staleCutoff = new Date(at.getTime() - staleMs);
+      return SupportCase.findOneAndUpdate(
+        {
+          caseId,
+          $or: [
+            { status: { $in: ['awaiting_partner', 'auto_applied', 'pending_approval', 'escalated'] } },
+            { status: 'applying', 'decision.applyingAt': { $lt: staleCutoff } },
+          ],
+        },
+        { $set: { status: 'applying', 'decision.applyingAt': at, 'decision.applyingBy': actor } },
+        { new: true },
+      ).lean();
+    },
+    async findStaleApplyingCases(staleBefore) {
+      return SupportCase.find({
+        status: 'applying',
+        'decision.applyingAt': { $lt: staleBefore },
+      }).limit(200).lean();
+    },
     async listCases(filter = {}, { limit = 50, skip = 0 } = {}) {
       return SupportCase.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean();
     },
@@ -76,7 +101,7 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
       return SupportCase.countDocuments({
         partnerId: ownerId,
         createdAt: { $gte: since },
-        status: { $in: ['auto_applied', 'awaiting_partner', 'pending_approval', 'resolved', 'escalated'] },
+        status: { $in: ['auto_applied', 'applying', 'awaiting_partner', 'pending_approval', 'resolved', 'escalated'] },
       });
     },
     async addEvent(evt) { return safe(() => SupportCaseEvent.create(evt)); },
