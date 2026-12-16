@@ -204,6 +204,15 @@ test('pool tài khoản: timeout ở một tài khoản thì chuyển tài kho�
   assert.equal(out.text, 'từ tài khoản nhanh');
 });
 
+test('createCase với mirrorToSupportTicket=false: không tạo ticket gương trùng', async () => {
+  const { repos, service } = makeWorld();
+  await service.createCase({
+    text: 'Đơn thiếu 1 phần cơm gà', orderId: 'ORD-1', customerId: 'u1',
+    mirrorToSupportTicket: false,
+  });
+  assert.equal(repos.db.tickets.length, 0);
+});
+
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────
 test('viewer (kể cả còn adminId trong phiên) bị chặn 401 ở endpoint decide', async () => {
   const { repos, service } = makeWorld();

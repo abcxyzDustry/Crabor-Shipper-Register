@@ -6147,8 +6147,14 @@ app.post("/api/support/order", async (req, res) => {
         customerId: req.session.userId,
         evidenceUrls: Array.isArray(req.body && req.body.evidenceUrls) ? req.body.evidenceUrls : [],
         claimedItemValue: req.body && req.body.claimedItemValue,
+        // Route này đã tạo SupportTicket ở trên: tắt ticket gương của agent
+        // để khách không thấy trùng hai dòng trong lịch sử hỗ trợ.
+        mirrorToSupportTicket: false,
         source: 'app',
       });
+      if (agentOut && agentOut.caseId && agent.repos && agent.repos.updateCase) {
+        await agent.repos.updateCase(agentOut.caseId, { supportTicketId: ticket._id }).catch(() => {});
+      }
     } catch (e) {
       agentError = e.message;
       console.warn('[Support Order] support agent:', e.message);
@@ -6223,7 +6229,9 @@ function buildAgentReply(out) {
   if (d.refund && d.refund.amount > 0) {
     s += d.refund.status === "credited"
       ? `💰 Đã hoàn ${money(d.refund.amount)} vào ví CRABOR của bạn.\n`
-      : `💰 Đã lập lệnh hoàn ${money(d.refund.amount)} về phương thức thanh toán ban đầu (5 đến 10 ngày làm việc).\n`;
+      : d.refund.route === "wallet"
+        ? `💰 Sẽ hoàn ${money(d.refund.amount)} vào ví CRABOR của bạn khi hồ sơ được thi hành.\n`
+        : `💰 Đã lập lệnh hoàn ${money(d.refund.amount)} về phương thức thanh toán ban đầu (5 đến 10 ngày làm việc).\n`;
   }
   if (d.citations && d.citations.length) {
     s += `\n📄 Căn cứ: ${d.citations.map(c => `${c.ref} (${c.doc})`).join("; ")}.\n`;

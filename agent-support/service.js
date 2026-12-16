@@ -220,8 +220,9 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       }, at,
     });
 
-    // Ticket gương để admin thấy trong màn hình hỗ trợ cũ
-    if (config.mirrorToSupportTicket) {
+    // Ticket gương để admin thấy trong màn hình hỗ trợ cũ. Luồng cũ
+    // POST /api/support/order đã tự tạo ticket nên tắt mirror để tránh trùng.
+    if (input.mirrorToSupportTicket !== undefined ? input.mirrorToSupportTicket : config.mirrorToSupportTicket) {
       const ticket = await repos.createSupportTicket({
         userId: (order && order.customerId) || input.customerId || null,
         role: 'customer',

@@ -81,6 +81,7 @@ module.exports = function installSupportAgent(app, io, deps = {}) {
       customerId: input.customerId,
       evidenceUrls: input.evidenceUrls || [],
       claimedItemValue: input.claimedItemValue,
+      mirrorToSupportTicket: input.mirrorToSupportTicket,
       source: input.source || 'app',
       actor: 'agent',
     });
