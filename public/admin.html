@@ -3514,7 +3514,7 @@ async function loadIncomeStatement() {
     if (!r.success) throw new Error(r.message || 'Không tải được chứng từ');
     const d = r.data;
     const money = (v) => fmtMoney(v || 0);
-    const rowsHtml = d.rows.length ? d.rows.map((x, i) => `<tr><td style="text-align:center">${i + 1}</td><td style="white-space:nowrap">${esc(x.date)}</td><td style="font-family:var(--font-mono)">${esc(x.orderId)}</td><td>${esc(x.source)}</td><td style="text-align:right">${money(x.gross)}</td><td style="text-align:right;color:#e74c3c">−${money(x.deducted)}</td><td style="text-align:right;font-weight:800">${money(x.net)}</td></tr>`).join('')
+    const rowsHtml = d.rows.length ? d.rows.map((x, i) => `<tr><td style="text-align:center">${i + 1}</td><td style="white-space:nowrap">${esc(x.date)}</td><td style="font-family:var(--font-mono)">${esc(x.orderId)}</td><td>${esc(x.source)}</td><td style="text-align:right">${money(x.gross)}</td><td style="text-align:right;color:#e74c3c">−${money(x.deducted)}</td><td style="text-align:right;color:#e74c3c">−${money(x.tax)}</td><td style="text-align:right;font-weight:800">${money(x.finalNet ?? x.net)}</td></tr>`).join('')
       : '<tr><td colspan="7" style="text-align:center;padding:18px;color:var(--muted)">Chưa có thu nhập đã duyệt trong tháng này</td></tr>';
     body.innerHTML = `
       <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
@@ -3547,6 +3547,7 @@ async function loadIncomeStatement() {
             <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0">Nguồn tiền</th>
             <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0;text-align:right">Doanh thu</th>
             <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0;text-align:right">Khấu trừ</th>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0;text-align:right">Thuế TNCN</th>
             <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0;text-align:right">Thực nhận</th>
           </tr></thead>
           <tbody>${rowsHtml}
@@ -3554,11 +3555,12 @@ async function loadIncomeStatement() {
             <td colspan="4" style="border:1px solid #999;padding:8px;text-align:right">TỔNG CỘNG (${d.totals.count} đơn)</td>
             <td style="border:1px solid #999;padding:8px;text-align:right">${money(d.totals.gross)}</td>
             <td style="border:1px solid #999;padding:8px;text-align:right;color:#c0392b">−${money(d.totals.deducted)}</td>
+            <td style="border:1px solid #999;padding:8px;text-align:right;color:#c0392b">−${money(d.totals.tax)}</td>
             <td style="border:1px solid #999;padding:8px;text-align:right">${money(d.totals.net)}</td>
           </tr></tbody>
         </table>
         </div>
-        <p style="margin:12px 0 0;font-size:.85rem;color:#444">Các khoản thực nhận trên đã được cộng vào ví CRABOR của quý đối tác. Nếu có thắc mắc về số liệu, vui lòng liên hệ support@crabor.asia.</p>
+        <p style="margin:12px 0 0;font-size:.85rem;color:#444">${Number(d.taxPct) > 0 ? `Thuế thu nhập cá nhân đã tạm khấu trừ ${Number(d.taxPct)}% trên thực nhận theo quy định hiện hành. ` : 'Thuế thu nhập cá nhân: chưa khấu trừ trong kỳ này. '}Các khoản thực nhận trên đã được cộng vào ví CRABOR của quý đối tác. Nếu có thắc mắc về số liệu, vui lòng liên hệ support@crabor.asia.</p>
       </div>
       <div style="display:flex;gap:10px;margin-top:14px">
         <button class="modal-save" style="flex:1;background:linear-gradient(135deg,#27ae60,#1e8a4d)" onclick="sendIncomeStatement(this)">📨 Gửi mail chứng từ cho đối tác</button>

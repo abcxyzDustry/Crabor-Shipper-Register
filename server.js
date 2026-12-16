@@ -8056,7 +8056,7 @@ try{ cron.schedule("0 8 1 * *", async () => {
           if (!MailTpl.isValidEmail(p.email)) { skipped++; continue; }
           const st = await buildIncomeStatement(p, mstr);
           if (!st.rows.length) { skipped++; continue; }
-          await deliverMail(MailTpl.incomeStatementEmail({ to: p.email, name: st.partner.name, monthLabel: st.monthLabel, rows: st.rows, totals: st.totals }));
+          await deliverMail(MailTpl.incomeStatementEmail({ to: p.email, name: st.partner.name, monthLabel: st.monthLabel, rows: st.rows, totals: st.totals, taxPct: st.taxPct }));
           sent++;
         } catch (e) { console.error('[IncomeStmt cron]', p.email, e.message); }
       }
@@ -12644,10 +12644,16 @@ async function buildIncomeStatement(partnerDoc, monthStr) {
     createdAt: { $gte: start, $lt: end },
   }).sort({ createdAt: 1 }).lean();
 
+  // Thuế TNCN khấu trừ hộ: cấu hình bằng env PARTNER_INCOME_TAX_PCT (% trên
+  // thực nhận trước thuế). Chưa có quy định chính thức trong giai đoạn vận
+  // hành đầu nên mặc định 0 = chưa khấu trừ — khi có tỷ lệ, chỉ cần đặt biến
+  // này rồi khởi động lại backend, chứng từ + mail tự động sẽ có cột thuế.
+  const taxPct = Math.min(100, Math.max(0, Number(process.env.PARTNER_INCOME_TAX_PCT) || 0));
+
   const SOURCE_LABELS = { payos: 'PayOS', sepay: 'SePay', wallet: 'Ví CRABOR', cash: 'Tiền mặt (COD)', cod: 'Tiền mặt (COD)', bnpl: 'Ví trả sau', momo: 'MoMo', bank: 'Chuyển khoản' };
   const rows = [];
   const orderCache = new Map();
-  let totGross = 0, totDeducted = 0, totNet = 0;
+  let totGross = 0, totDeducted = 0, totTax = 0, totNet = 0, totNetBeforeTax = 0;
   for (const q of qs) {
     const oid = String(q.ref || '');
     if (!orderCache.has(oid)) {
@@ -12672,13 +12678,15 @@ async function buildIncomeStatement(partnerDoc, monthStr) {
     const net = Number(q.amount) || 0;
     const gross = (info && info.gross >= net) ? info.gross : net;
     const deducted = Math.max(0, gross - net);
+    const tax = Math.round(net * taxPct / 100);
+    const finalNet = net - tax;
     rows.push({
       date: q.createdAt ? new Date(q.createdAt).toLocaleDateString('vi-VN') : '',
       orderId: oid,
       source: SOURCE_LABELS[String((info && info.paymentMethod) || '').toLowerCase()] || ((info && info.paymentMethod) || 'CRABOR'),
-      gross, deducted, net,
+      gross, deducted, net, tax, finalNet,
     });
-    totGross += gross; totDeducted += deducted; totNet += net;
+    totGross += gross; totDeducted += deducted; totTax += tax; totNetBeforeTax += net; totNet += finalNet;
   }
   return {
     partner: {
@@ -12688,8 +12696,8 @@ async function buildIncomeStatement(partnerDoc, monthStr) {
       email: partnerDoc.email || '', phone: partnerDoc.phone || '',
       walletBalance: partnerDoc.walletBalance || 0,
     },
-    month, monthLabel, rows,
-    totals: { gross: totGross, deducted: totDeducted, net: totNet, count: rows.length },
+    month, monthLabel, taxPct, rows,
+    totals: { gross: totGross, deducted: totDeducted, tax: totTax, netBeforeTax: totNetBeforeTax, net: totNet, count: rows.length },
   };
 }
 
@@ -12697,7 +12705,7 @@ async function sendIncomeStatementMail(partnerDoc, monthStr) {
   const st = await buildIncomeStatement(partnerDoc, monthStr);
   const to = String(partnerDoc.email || '').trim();
   if (!MailTpl.isValidEmail(to)) return { mailed: false, reason: 'no-email', statement: st };
-  await deliverMail(MailTpl.incomeStatementEmail({ to, name: st.partner.name, monthLabel: st.monthLabel, rows: st.rows, totals: st.totals }));
+  await deliverMail(MailTpl.incomeStatementEmail({ to, name: st.partner.name, monthLabel: st.monthLabel, rows: st.rows, totals: st.totals, taxPct: st.taxPct }));
   return { mailed: true, to, statement: st };
 }
 
