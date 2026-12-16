@@ -390,4 +390,27 @@ const MODULE_KEYWORDS = {
   food: ['đồ ăn', 'do an', 'món', 'mon', 'quán', 'quan', 'ship đồ ăn', 'giao đồ ăn'],
 };
 
-module.exports = { CLAUSES, ISSUES, KEYWORDS, MODULE_KEYWORDS };
+// Tên tiếng Việt của từng loại khiếu nại (dùng trong thông báo cho đối tác/khách)
+const ISSUE_LABELS = {
+  food_safety: 'đồ ăn không bảo đảm an toàn',
+  food_missing_item: 'giao thiếu món',
+  food_wrong_item: 'giao sai món',
+  food_damaged: 'hàng bị hư hỏng, đổ vỡ',
+  food_cold: 'đồ ăn không còn nóng',
+  food_late: 'giao muộn',
+  food_not_received: 'chưa nhận được hàng',
+  food_partner_cannot_fulfill: 'quán không thực hiện được đơn',
+  shipper_attitude: 'thái độ của shipper',
+  shipper_late: 'shipper giao chậm',
+  laundry_lost_at_shop: 'mất đồ tại tiệm giặt là',
+  laundry_lost_in_transit: 'mất đồ trong lúc vận chuyển',
+  laundry_damaged: 'đồ bị hư hỏng sau giặt',
+  laundry_wrong_items: 'nhầm lẫn đồ giữa các đơn',
+  laundry_late: 'trả đồ muộn',
+  cleaning_noshow: 'người làm không đến đúng hẹn',
+  cleaning_incomplete: 'chưa hoàn thành đúng phạm vi gói',
+  cleaning_property_damage: 'thiệt hại tài sản trong buổi dọn',
+  cleaning_theft: 'mất tài sản trong buổi dọn',
+};
+
+module.exports = { CLAUSES, ISSUES, KEYWORDS, MODULE_KEYWORDS, ISSUE_LABELS };

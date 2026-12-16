@@ -36,11 +36,21 @@ AGENT_API_KEY=<khóa riêng cho cron/agent, dùng chung với /api/csa/*>
 SUPPORT_TICK_MINUTES=10
 ```
 
+Xem agent quyết định gì trong 4 tình huống mẫu (không cần cài gì thêm):
+
+```bash
+node agent-support/demo.js
+```
+
 Chạy test (không cần MongoDB):
 
 ```bash
-node --test agent-support/tests/
+node --test agent-support/tests/     # 55 test
+npm run test:agent
 ```
+
+Test tích hợp với MongoDB thật cần thêm `npm i -D mongodb-memory-server` (tự tải
+binary lần đầu); thiếu gói này thì nhóm test đó tự bỏ qua.
 
 ## 2. Luồng xử lý
 
@@ -103,9 +113,11 @@ Toàn bộ câu chữ và trích dẫn nằm ở `policy-book.js`. Muốn đổi
   chuyển khoản thì tạo lệnh hoàn `SupportRefund` (trạng thái `pending_transfer`) để
   kế toán chuyển về đúng phương thức ban đầu theo Phần VIII; đơn COD chưa thu tiền
   thì không có khoản hoàn, chỉ ghi nhận trách nhiệm đối tác.
-- **Khấu trừ đối tác** (Điều 6.2, 7.2, 7.3): ví đủ thì trừ ngay qua `walletDebit`;
-  ví không đủ thì tạo `PartnerDeduction` trạng thái `pending` để cấn vào bảng kê đối
-  soát kế tiếp, kèm thông báo cho đối tác.
+- **Khấu trừ đối tác** (Điều 6.2, 7.2, 7.3): Điều 7.2 quy định đối tác bồi hoàn sau
+  khi CRABOR đã chi tiền cho khách, nên chỉ trừ ví ngay khi khoản hoàn đã vào ví khách
+  hoặc khi không phát sinh khoản hoàn (COD chưa thu tiền). Trường hợp hoàn qua MoMo
+  hay chuyển khoản thì tạo `PartnerDeduction` trạng thái `pending` để cấn vào bảng kê
+  đối soát kế tiếp. Ví không đủ cũng đi đường `pending`.
 - **Xử lý vi phạm**: nhắc nhở, cảnh cáo, tạm ngưng 24h (tự mở lại), tạm ngưng chờ
   xác minh. Đề xuất tạm ngưng chỉ được áp dụng khi có bằng chứng hoặc tái phạm từ 5
   lần trong 30 ngày; nếu thiếu bằng chứng thì tự hạ xuống cảnh cáo và chuyển admin.
@@ -148,6 +160,10 @@ Agent, cron, admin (header `x-agent-key: $AGENT_API_KEY`):
 | POST | `/api/agent/support/tick` | Quét hết hạn phản hồi, quá SLA, mở lại tạm ngưng |
 | GET | `/api/agent/support/stats` | Số case đang mở, chờ đối tác, chờ duyệt, đã xử lý |
 
+Push gửi tới app đối tác qua `notifyUser` với `type: 'support_case'`, `ref` là
+`caseId`, `refModule` là `food`/`laundry`/`cleaning`. App đối tác chỉ cần bắt
+`type === 'support_case'` là mở màn hình khiếu nại tương ứng.
+
 Cron nội bộ tự chạy `tick` mỗi `SUPPORT_TICK_MINUTES` phút. Nếu chạy nhiều instance
 thì đặt `SUPPORT_TICK_MINUTES=0` trên các instance phụ và để một nơi gọi
 `POST /api/agent/support/tick`.
@@ -164,7 +180,8 @@ agent-support/
   repos.js        cầu nối MongoDB/server.js
   routes.js       API
   models.js       SupportCase, SupportCaseEvent, SupportRefund, PartnerDeduction
-  tests/          policy, service, http, install (47 test, không cần DB)
+  demo.js         chạy thử 4 tình huống và in quyết định, sổ ví, push
+  tests/          policy, service, http, install (không cần DB) + mongo (tích hợp thật)
 ```
 
 ## 8. Việc còn lại (cần quyết định của chủ nền tảng)

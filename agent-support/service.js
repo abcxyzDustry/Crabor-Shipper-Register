@@ -12,6 +12,7 @@
 
 const { classify } = require('./classify');
 const { decide, addWorkingDays } = require('./engine');
+const { ISSUE_LABELS } = require('./policy-book');
 
 const TERMINAL = ['resolved', 'rejected', 'closed'];
 const OPEN_STATUSES = ['awaiting_partner', 'auto_applied', 'pending_approval', 'escalated'];
@@ -255,9 +256,14 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     // 2b. Khấu trừ bên chịu trách nhiệm (DT-7.2, DT-7.3)
     if (deductionAmount > 0 && liableOwner) {
       const ownerType = liableOwner.type;
+      // Điều 7.2: đối tác bồi hoàn sau khi CRABOR đã chi tiền cho khách. Vì vậy chỉ
+      // trừ ví ngay khi khoản hoàn đã thực sự vào ví khách (route wallet), hoặc khi
+      // không phát sinh khoản hoàn (COD chưa thu tiền: chỉ mất phần doanh thu).
+      const refundSettled = !!(result.refund && result.refund.status === 'credited');
+      const noRefundDue = refundAmount === 0;
       try {
         const balance = await repos.getWalletBalance({ ownerId: liableOwner.id, ownerType });
-        if (balance >= deductionAmount) {
+        if (balance >= deductionAmount && (refundSettled || noRefundDue)) {
           await repos.debitWallet({
             ownerId: liableOwner.id, ownerType, amount: deductionAmount,
             ref: caseId, note: `Khấu trừ khiếu nại ${caseId} (${row.issueType})`,
@@ -274,9 +280,12 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
           });
           result.deduction = { status: 'pending_statement', amount: deductionAmount, deductionId: rec && rec._id };
           await repos.updateCase(caseId, { 'deduction.status': 'pending_statement', 'deduction.ref': rec && rec._id ? String(rec._id) : caseId });
+          const why = (refundSettled || noRefundDue)
+            ? 'Ví không đủ'
+            : 'Chờ chi xong khoản hoàn cho khách';
           await repos.addEvent({
             caseId, type: 'deducted', actor,
-            message: `Ví không đủ: ghi nợ ${deductionAmount}đ vào bảng kê đối soát kế tiếp (DT-7.3)`, at,
+            message: `${why}: ghi nợ ${deductionAmount}đ vào bảng kê đối soát kế tiếp (DT-7.3)`, at,
           });
         }
       } catch (e) {
@@ -479,25 +488,37 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
 
   async function notifyResolved(row, result, at) {
     const amount = result.refund && result.refund.amount || 0;
-    const lines = [];
+
+    // Câu cho KHÁCH: chỉ nói quyền lợi của khách
+    const customerLines = [];
     if (amount > 0) {
-      lines.push(result.refund.status === 'credited'
+      customerLines.push(result.refund.status === 'credited'
         ? `CRABOR đã hoàn ${fmt(amount)} vào ví CRABOR của bạn.`
-        : `CRABOR đã lập lệnh hoàn ${fmt(amount)} về phương thức thanh toán ban đầu, thời gian 5 đến 10 ngày làm việc (Phần VIII Chính sách nền tảng).`);
+        : `CRABOR đã lập lệnh hoàn ${fmt(amount)} về đúng phương thức thanh toán ban đầu, thời gian 5 đến 10 ngày làm việc theo Phần VIII Chính sách nền tảng.`);
+    } else {
+      customerLines.push('CRABOR đã xử lý xong khiếu nại của bạn.');
     }
+    const customerSummary = customerLines.join(' ');
+
+    // Câu cho ĐỐI TÁC/SHIPPER: nói rõ trách nhiệm, số tiền, căn cứ
+    const label = ISSUE_LABELS[row.issueType] || row.issueType;
+    const partnerLines = [`Đơn ${row.orderId || row.caseId}: khiếu nại "${label}" đã có kết luận.`];
+    if (amount > 0) partnerLines.push(`CRABOR đã hoàn ${fmt(amount)} cho khách.`);
     if (result.deduction && result.deduction.amount > 0) {
-      lines.push(`Khoản ${fmt(result.deduction.amount)} được khấu trừ vào bảng kê đối soát của bên chịu trách nhiệm theo Điều 7.2, 7.3 Thỏa thuận hợp tác.`);
+      partnerLines.push(result.deduction.status === 'debited'
+        ? `Khoản ${fmt(result.deduction.amount)} đã khấu trừ vào ví của bạn (Điều 6.2, 7.2).`
+        : `Khoản ${fmt(result.deduction.amount)} sẽ được cấn vào bảng kê đối soát kế tiếp (Điều 7.3).`);
     }
     if (result.penalty && result.penalty.applied) {
-      lines.push(`Mức xử lý với bên chịu trách nhiệm: ${result.penalty.level}.`);
+      partnerLines.push(`Mức xử lý: ${PENALTY_LABEL_VI[result.penalty.level] || result.penalty.level}.`);
     }
-    const summary = lines.join(' ') || 'CRABOR đã xử lý xong khiếu nại.';
+    const partnerSummary = partnerLines.join(' ');
 
     if (row.customerId) {
       try {
         await repos.notify({
           ownerType: 'user', ownerId: row.customerId, type: 'support_case',
-          title: 'Kết quả xử lý khiếu nại', body: summary.slice(0, 500),
+          title: 'Kết quả xử lý khiếu nại', body: customerSummary.slice(0, 500),
           ref: row.caseId, refModule: row.module,
         });
       } catch (e) { /* ignore */ }
@@ -507,7 +528,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       try {
         await repos.notify({
           ownerType, ownerId: row.partnerId, type: 'support_case',
-          title: 'Bảng kê điều chỉnh từ khiếu nại', body: summary.slice(0, 500),
+          title: 'Bảng kê điều chỉnh từ khiếu nại', body: partnerSummary.slice(0, 500),
           ref: row.caseId, refModule: row.module,
         });
       } catch (e) { /* ignore */ }
@@ -517,6 +538,11 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
 
   return { createCase, applyDecision, partnerRespond, adminDecide, tick };
 }
+
+const PENALTY_LABEL_VI = {
+  none: 'không xử lý', reminder: 'nhắc nhở', warning: 'cảnh cáo bằng văn bản',
+  suspend_24h: 'tạm ngưng nhận đơn 24 giờ', suspend_review: 'tạm ngưng để xác minh',
+};
 
 function fmt(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; }
 
