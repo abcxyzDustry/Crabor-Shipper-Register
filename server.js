@@ -3447,12 +3447,12 @@ const SUPPORT_EMAIL = process.env.SUPPORT_EMAIL || 'support@crabor.asia';
   // Gửi 1 mail đã dựng sẵn. Ưu tiên Resend (HTTP, không bị giới hạn SMTP
   // Gmail), lỗi thì rơi sang SMTP. Ném lỗi nếu cả hai đều hỏng.
   async function deliverMail({ to, subject, html, text }) {
-    // Chân trang chuẩn cho MỌI mail: liên hệ support@ + ghi chú trễ mạng +
-    // tên công ty đầy đủ. Bản HTML đã có sẵn trong khung _shell.html; bản text
-    // thiếu dòng liên hệ thì bổ sung tại đây để đồng nhất mọi kênh gửi.
+    // Chân trang chuẩn cho MỌI mail: liên hệ support@ + tên công ty viết tắt.
+    // Bản HTML đã có sẵn trong khung _shell.html; bản text thiếu dòng liên hệ
+    // thì bổ sung tại đây để đồng nhất mọi kênh gửi.
     let finalText = text;
     if (finalText && !String(finalText).includes('support@crabor.asia')) {
-      finalText += `\n\n—\nMọi thắc mắc và câu hỏi, vui lòng gửi tới ${SUPPORT_EMAIL}.\nEmail này do hệ thống tự động gửi từ địa chỉ không nhận thư — vui lòng không trả lời trực tiếp.\n*Lưu ý: email có thể đến trễ vì nghẹn mạng hoặc sự cố ngoài ý muốn. Cảm ơn bạn đã tin tưởng sử dụng dịch vụ của CRABOR.\nCÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ CRABOR`;
+      finalText += `\n\n—\nMọi thắc mắc và câu hỏi, vui lòng gửi tới ${SUPPORT_EMAIL}.\nCảm ơn bạn đã tin tưởng sử dụng dịch vụ của CRABOR.\nCRABOR`;
     }
     const key = process.env.RESEND_API_KEY;
     if (key) {
