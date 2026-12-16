@@ -201,32 +201,48 @@ async function resolveConversationId(agent, doFetch, signal) {
   return configured;
 }
 
-async function askAgent({ prompt, config, fetchImpl, logger }) {
-  const agent = (config && config.agent) || {};
-  const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
-  if (!doFetch) throw new Error('Môi trường không có fetch');
-  if (!agent.apiUrl || !agent.apiKey) throw new Error('Chưa cấu hình SUPERAGENT_API_URL / SUPERAGENT_API_KEY');
+// ── Pool tài khoản luân phiên ────────────────────────────────────
+// Mỗi tài khoản Base44 có quota tin nhắn theo ngày: hết quota
+// (CreditsExhaustedError) hoặc token của tài khoản đó lỗi (401/403) thì
+// bridge tự chuyển tài khoản kế tiếp trong cùng một lần gọi. Tài khoản đã
+// hết credit bị xếp xuống cuối danh sách thử (khởi động lại tiến trình
+// hoặc qua ngày mới, thứ tự xoay vòng tự đưa nó lên đầu trở lại).
+const exhaustedAgents = new Set();
+let rotationCursor = 0;
 
+function isCreditsError(err) {
+  const m = String((err && err.message) || '');
+  return /CreditsExhausted/i.test(m) || /limit of messages/i.test(m);
+}
+
+function isRotatableError(err) {
+  // Hết credit / token lỗi: tài khoản cụ thể có vấn đề -> chuyển tài khoản kế.
+  // Timeout/abort: sandbox của tài khoản đó chậm -> cũng thử tài khoản kế
+  // trước khi rơi về bộ luật nội bộ.
+  const m = String((err && err.message) || '');
+  return isCreditsError(err) || err.status === 401 || err.status === 403
+    || /abort|timeout|timed out/i.test(m);
+}
+
+async function askOneAgent(agent, prompt, doFetch) {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), agent.timeoutMs || 45000) : null;
-  const started = Date.now();
   const signal = ctrl ? ctrl.signal : undefined;
-
-  const postMessage = async (conversationId) => {
-    const url = `${agent.apiUrl}/conversations/${encodeURIComponent(conversationId)}/messages`;
-    const res = await doFetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${agent.apiKey}` },
-      body: JSON.stringify({ content: prompt }),
-      signal,
-    });
-    const bodyText = await res.text();
-    let payload = null;
-    try { payload = JSON.parse(bodyText); } catch (_) { payload = bodyText; }
-    return { res, bodyText, payload };
-  };
-
   try {
+    const postMessage = async (conversationId) => {
+      const url = `${agent.apiUrl}/conversations/${encodeURIComponent(conversationId)}/messages`;
+      const res = await doFetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${agent.apiKey}` },
+        body: JSON.stringify({ content: prompt }),
+        signal,
+      });
+      const bodyText = await res.text();
+      let payload = null;
+      try { payload = JSON.parse(bodyText); } catch (_) { payload = bodyText; }
+      return { res, bodyText, payload };
+    };
+
     let conversationId = await resolveConversationId(agent, doFetch, signal);
     let { res, bodyText, payload } = await postMessage(conversationId);
 
@@ -247,13 +263,49 @@ async function askAgent({ prompt, config, fetchImpl, logger }) {
       err.status = res.status;
       throw err;
     }
-    return { text: extractText(payload), raw: payload, ms: Date.now() - started };
-  } catch (e) {
-    if (logger) logger.warn('[Support Agent] gọi Superagent lỗi: ' + e.message);
-    throw e;
+    return { text: extractText(payload), raw: payload };
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+async function askAgent({ prompt, config, fetchImpl, logger }) {
+  const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  if (!doFetch) throw new Error('Môi trường không có fetch');
+
+  const pool = ((config && config.agentPool && config.agentPool.length)
+    ? config.agentPool
+    : [(config && config.agent) || {}])
+    .filter((a) => a && a.apiUrl && a.apiKey);
+  if (!pool.length) throw new Error('Chưa cấu hình SUPERAGENT_API_URL / SUPERAGENT_API_KEY');
+
+  // Thứ tự thử: xoay vòng điểm bắt đầu để chia tải giữa các tài khoản;
+  // tài khoản đã hết credit trong tiến trình này xếp cuối.
+  const start = rotationCursor % pool.length;
+  rotationCursor += 1;
+  const rotated = [...pool.slice(start), ...pool.slice(0, start)];
+  const ordered = [
+    ...rotated.filter((a) => !exhaustedAgents.has(a.apiUrl)),
+    ...rotated.filter((a) => exhaustedAgents.has(a.apiUrl)),
+  ];
+
+  const started = Date.now();
+  let lastErr = null;
+  for (const agent of ordered) {
+    try {
+      const out = await askOneAgent(agent, prompt, doFetch);
+      return { ...out, ms: Date.now() - started, agentUrl: agent.apiUrl };
+    } catch (e) {
+      lastErr = e;
+      if (isCreditsError(e)) exhaustedAgents.add(agent.apiUrl);
+      if (!isRotatableError(e) || ordered.length === 1) {
+        if (logger) logger.warn('[Support Agent] gọi Superagent lỗi: ' + e.message);
+        throw e;
+      }
+      if (logger) logger.warn(`[Support Agent] tài khoản ${agent.apiUrl} lỗi (${e.message.slice(0, 120)}), chuyển tài khoản kế tiếp`);
+    }
+  }
+  throw lastErr || new Error('Superagent: không có tài khoản nào gọi được');
 }
 
 /**

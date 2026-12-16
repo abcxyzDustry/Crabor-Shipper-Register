@@ -156,6 +156,54 @@ test('askAgent gặp 404 Conversation not found: tạo conversation mới và th
   assert.equal(messageCalls, 2);
 });
 
+test('pool tài khoản: hết credit ở tài khoản đầu thì tự chuyển tài khoản kế', async () => {
+  const usedUrls = [];
+  const fetchImpl = async (url) => {
+    usedUrls.push(url);
+    if (url.includes('/agents/dead/')) {
+      return {
+        ok: false, status: 400,
+        text: async () => JSON.stringify({ error_type: 'CreditsExhaustedError', message: 'You have reached your limit of messages for this month.' }),
+      };
+    }
+    if (url.endsWith('/conversations')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'conv-live' }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ content: 'từ tài khoản sống' }) };
+  };
+  const dead = { apiUrl: 'https://app.base44.com/api/agents/dead', apiKey: 'tok-dead', conversationId: 'default', timeoutMs: 5000 };
+  const live = { apiUrl: 'https://app.base44.com/api/agents/live', apiKey: 'tok-live', conversationId: 'default', timeoutMs: 5000 };
+  // Nạp lại module để con trỏ xoay vòng về 0: tài khoản đầu (dead) bị thử trước.
+  delete require.cache[require.resolve('../agent-bridge')];
+  const { askAgent: freshAskAgent } = require('../agent-bridge');
+  const out = await freshAskAgent({
+    prompt: 'hồ sơ', fetchImpl, logger: { warn() {} },
+    config: { agent: dead, agentPool: [dead, live] },
+  });
+  assert.equal(out.text, 'từ tài khoản sống');
+  assert.ok(usedUrls.some((u) => u.includes('/agents/dead/')), 'phải thử tài khoản đã hết credit trước');
+  assert.ok(usedUrls.some((u) => u.includes('/agents/live/')), 'phải chuyển sang tài khoản sống');
+});
+
+test('pool tài khoản: timeout ở một tài khoản thì chuyển tài khoản kế', async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes('/agents/slow/')) throw new Error('This operation was aborted');
+    if (url.endsWith('/conversations')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'conv-fast' }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ content: 'từ tài khoản nhanh' }) };
+  };
+  const slow = { apiUrl: 'https://app.base44.com/api/agents/slow', apiKey: 'tok-slow', conversationId: 'default', timeoutMs: 5000 };
+  const fast = { apiUrl: 'https://app.base44.com/api/agents/fast', apiKey: 'tok-fast', conversationId: 'default', timeoutMs: 5000 };
+  delete require.cache[require.resolve('../agent-bridge')];
+  const { askAgent: freshAskAgent } = require('../agent-bridge');
+  const out = await freshAskAgent({
+    prompt: 'hồ sơ', fetchImpl, logger: { warn() {} },
+    config: { agent: slow, agentPool: [slow, fast] },
+  });
+  assert.equal(out.text, 'từ tài khoản nhanh');
+});
+
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────
 test('viewer (kể cả còn adminId trong phiên) bị chặn 401 ở endpoint decide', async () => {
   const { repos, service } = makeWorld();

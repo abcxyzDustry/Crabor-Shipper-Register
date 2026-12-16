@@ -70,7 +70,31 @@ const config = {
   },
 };
 
+// Pool tài khoản Superagent luân phiên (SUPERAGENT_2_*, SUPERAGENT_3_* …
+// tối đa _9): mỗi tài khoản Base44 có quota tin nhắn giới hạn theo ngày,
+// hết quota (CreditsExhausted) bridge tự chuyển tài khoản kế tiếp.
+const agentPool = [];
+const pushAgent = (url, key, conv) => {
+  const u = String(url || '').trim().replace(/\/+$/, '');
+  const k = String(key || '').trim();
+  if (u && k) {
+    agentPool.push({
+      apiUrl: u, apiKey: k, conversationId: conv || 'default',
+      timeoutMs: config.agent.timeoutMs, fallbackToEngine: config.agent.fallbackToEngine,
+    });
+  }
+};
+pushAgent(config.agent.apiUrl, config.agent.apiKey, config.agent.conversationId);
+for (let i = 2; i <= 9; i += 1) {
+  pushAgent(
+    process.env[`SUPERAGENT_${i}_API_URL`],
+    process.env[`SUPERAGENT_${i}_API_KEY`],
+    process.env[`SUPERAGENT_${i}_CONVERSATION_ID`] || 'default',
+  );
+}
+config.agentPool = agentPool;
+
 // Chỉ gọi agent khi có đủ URL và khóa
-config.useAgentDecider = config.decider === 'agent' && !!config.agent.apiUrl && !!config.agent.apiKey;
+config.useAgentDecider = config.decider === 'agent' && agentPool.length > 0;
 
 module.exports = config;
