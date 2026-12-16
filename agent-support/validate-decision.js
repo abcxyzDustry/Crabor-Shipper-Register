@@ -11,10 +11,11 @@ const { CLAUSES, ISSUES, ISSUE_LABELS } = require('./policy-book');
 
 const LIABLE = ['partner', 'shipper', 'customer', 'none'];
 const ROUTES = ['wallet', 'original_method', 'none'];
-const PENALTIES = ['none', 'reminder', 'warning', 'suspend_24h', 'suspend_review'];
+const PENALTIES = ['none', 'reminder', 'warning', 'suspend_24h', 'suspend_review', 'suspend_until_fine'];
 const PENALTY_LABEL = {
   none: 'không xử lý', reminder: 'nhắc nhở', warning: 'cảnh cáo bằng văn bản',
   suspend_24h: 'tạm ngưng nhận đơn 24 giờ', suspend_review: 'tạm ngưng để xác minh',
+  suspend_until_fine: 'tạm ngưng nhận đơn đến khi nộp đủ phạt',
 };
 
 const int = (v) => {
@@ -105,7 +106,39 @@ function validateDecision(raw, ctx) {
     level = 'warning';
     notes.push('tam_ngung_bi_ha_do_thieu_bang_chung');
   }
-  d.penalty = { ...fallback.penalty, level, label: PENALTY_LABEL[level] || level };
+  // Phạt nộp tiền (DT-12.1): chỉ khi có bằng chứng đã đối chiếu; mức phạt cố
+  // định theo điều khoản — backend chốt, không tin con số agent đề xuất.
+  let fineAmount = 0;
+  if (level === 'suspend_until_fine') {
+    if (!hasEvidence) {
+      level = 'warning';
+      notes.push('phat_bi_ha_do_thieu_bang_chung');
+    } else {
+      fineAmount = Math.max(0, Math.round(Number(config.fineAmount) || 500000));
+    }
+  }
+  d.penalty = { ...fallback.penalty, level, label: PENALTY_LABEL[level] || level, fineAmount };
+
+  // 5b. Xử lý khách khiếu nại gian dối (PL-IX-3): bằng chứng chứng minh ngược
+  // lại khiếu nại (đủ món, khớp thời gian) -> bác khiếu nại (liable customer
+  // đã ép hoàn tiền về 0 ở mục 3) và backend khóa COD + khiếu nại tự động.
+  const rawCustPenalty = raw && raw.customerPenalty && typeof raw.customerPenalty === 'object'
+    ? raw.customerPenalty : null;
+  if (rawCustPenalty && rawCustPenalty.action === 'block_cod') {
+    if (liable === 'customer' && hasEvidence) {
+      const maxDays = 90;
+      const wantDays = Math.round(Number(rawCustPenalty.days) || Number(config.fraudBlockDays) || 30);
+      d.customerPenalty = {
+        action: 'block_cod',
+        days: Math.min(maxDays, Math.max(1, wantDays)),
+      };
+    } else {
+      notes.push(liable !== 'customer' ? 'khoa_cod_khong_dung_ben_chiu_trach_nhiem' : 'khoa_cod_bi_bo_do_thieu_bang_chung');
+      d.customerPenalty = { action: 'none', days: 0 };
+    }
+  } else {
+    d.customerPenalty = { action: 'none', days: 0 };
+  }
 
   // 6. Trích dẫn: chỉ nhận mã có thật, thiếu thì lấy theo bộ luật nội bộ
   d.citations = citeFrom(raw && raw.citations, rule.citations);
@@ -117,11 +150,18 @@ function validateDecision(raw, ctx) {
   const autoMax = Number(config.autoRefundMax && config.autoRefundMax[rule.module]) || 0;
   const agentWantsAuto = !!(raw && raw.autoApply);
   const ruleEscalatesAlways = rule.penalty === 'suspend_review' && !hasEvidence && repeat < (config.repeatSuspendAt || 5);
+  // Phạt nộp tiền (DT-12.1) và khóa khách gian dối (PL-IX-3) chỉ tự thi hành
+  // ở giai đoạn đã có giải trình của đối tác/shipper kèm bằng chứng — không
+  // phạt ngay ở lần tiếp nhận đầu tiên.
+  const heavyPenalty = level === 'suspend_until_fine'
+    || (d.customerPenalty && d.customerPenalty.action === 'block_cod');
+  const heavyAllowed = !heavyPenalty || ctx.afterPartnerResponse === true;
   let autoApply = agentWantsAuto && fallback.autoApply !== undefined
     && refundAmount <= autoMax
     && withinWindow !== false
     && (!rule.needEvidence || !!hasEvidence)
     && !ruleEscalatesAlways
+    && heavyAllowed
     && level !== 'suspend_review';
   if (agentWantsAuto && !autoApply) notes.push('khong_du_dieu_kien_tu_dong');
 

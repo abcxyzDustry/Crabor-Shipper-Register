@@ -59,11 +59,14 @@ function build(mongoose) {
       ref:    { type: String },
     },
     penalty: {
-      level:     { type: String, enum: ['none', 'reminder', 'warning', 'suspend_24h', 'suspend_review'], default: 'none' },
+      level:     { type: String, enum: ['none', 'reminder', 'warning', 'suspend_24h', 'suspend_review', 'suspend_until_fine'], default: 'none' },
       applied:   { type: Boolean, default: false },
       note:      { type: String },
+      fineAmount:{ type: Number, default: 0 },    // khoản phạt phải nộp đủ mới mở lại nhận đơn (DT-12.1)
       restoreAt: { type: Date, default: null },   // hết hạn tạm ngưng 24h thì cron mở lại
     },
+    // Khách bị xác minh khiếu nại gian dối (PL-IX-3): { action: 'block_cod', days }
+    customerPenalty: { type: Schema.Types.Mixed, default: {} },
 
     partnerResponse: {
       text:         { type: String, trim: true, maxlength: 2000 },

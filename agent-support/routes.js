@@ -210,6 +210,18 @@ function createRoutes({ service, repos, config, io, logger = console }) {
     res.json({ success: true, data });
   }));
 
+  // GET /api/partner/support/cases/:id (đối tác/shipper xem chi tiết case của mình)
+  router.get('/api/partner/support/cases/:id', wrap(async (req, res) => {
+    const ownerId = (req.session && (req.session.partnerId || req.session.shipperId)) || null;
+    if (!ownerId) return res.status(401).json({ success: false, message: 'Chưa đăng nhập' });
+    const row = await repos.getCase(req.params.id);
+    if (!row) return res.status(404).json({ success: false, message: 'Không tìm thấy case' });
+    if (String(row.partnerId) !== String(ownerId) && String(row.shipperId) !== String(ownerId)) {
+      return res.status(403).json({ success: false, message: 'Case này không thuộc tài khoản của bạn' });
+    }
+    res.json({ success: true, data: row });
+  }));
+
   // POST /api/partner/support/cases/:id/respond  { text, evidenceUrls }
   router.post('/api/partner/support/cases/:id/respond', wrap(async (req, res) => {
     const ownerId = (req.session && (req.session.partnerId || req.session.shipperId)) || null;

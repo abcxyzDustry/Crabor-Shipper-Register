@@ -25,7 +25,8 @@ const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
 const BASE_CLAUSES = [
   'DT-3.1', 'DT-3.2', 'DT-3.3', 'DT-3.4', 'DT-6.1', 'DT-6.2', 'DT-6.3', 'DT-6.4',
   'DT-7.1', 'DT-7.2', 'DT-7.3', 'DT-9.1', 'DT-9.2', 'DT-9.3',
-  'PL-VII-1', 'PL-VIII-1', 'PL-VIII-2', 'PL-IX-1', 'PL-IX-2',
+  'DT-11.1', 'DT-12.1',
+  'PL-VII-1', 'PL-VIII-1', 'PL-VIII-2', 'PL-IX-1', 'PL-IX-2', 'PL-IX-3',
 ];
 
 function clauseBlock(extraIds = []) {
@@ -45,6 +46,7 @@ function buildPrompt(ctx) {
   const {
     order = {}, module, text, cls = {}, party, config, repeatCount = 0,
     hasEvidence, evidenceUrls = [], claimedItemValue = 0, orderValues = {}, workingDaysOld = 0,
+    partnerText = '',
   } = ctx;
 
   const rule = ISSUES[cls.issueType] || {};
@@ -59,8 +61,14 @@ function buildPrompt(ctx) {
     '',
     '[KHIẾU NẠI CỦA KHÁCH]',
     `Nội dung: "${text}"`,
-    `Có ảnh/bằng chứng: ${hasEvidence ? 'có' : 'không'}${evidenceUrls.length ? ' (' + evidenceUrls.length + ' tệp)' : ''}`,
+    `Có ảnh/bằng chứng: ${hasEvidence ? 'có' : 'không'}${evidenceUrls.length ? ' (' + evidenceUrls.length + ' tệp đính kèm trong tin nhắn này - hãy xem trực tiếp từng ảnh)' : ''}`,
     `Giá trị đồ khách khai: ${claimedItemValue ? fmt(claimedItemValue) : 'không khai'}`,
+    ...(partnerText ? [
+      '',
+      '[GIẢI TRÌNH CỦA ĐỐI TÁC/SHIPPER]',
+      `"${partnerText}"`,
+      'Ảnh giải trình của đối tác/shipper cũng được đính kèm trong tin nhắn này nếu có.',
+    ] : []),
     '',
     '[ĐƠN HÀNG]',
     `Mã đơn: ${order.orderId || '(không có)'} | Dịch vụ: ${module}`,
@@ -91,6 +99,9 @@ function buildPrompt(ctx) {
     '- Không bịa điều khoản. Chỉ trích mã có trong danh sách trên.',
     '- Thiếu căn cứ hoặc thiếu bằng chứng mà quy định yêu cầu bằng chứng: đặt "autoApply": false và nói rõ cần người xem.',
     '- Mất tài sản, ngộ độc, đe dọa, vấn đề pháp lý: luôn "autoApply": false.',
+    '- Khi có ảnh bằng chứng đính kèm: hãy xem từng ảnh, đối chiếu số lượng món/đồ trong ảnh với đơn hàng, mốc thời gian trên ảnh (nếu có) với thời điểm lấy/giao hàng. Nêu nhận xét ảnh trong "reasoning".',
+    `- Nếu ảnh chứng minh shipper/đối tác giao thiếu, giao sai hoặc làm hư hỏng: đặt "liableParty" là "shipper"/"partner" tương ứng và "penalty": {"level":"suspend_until_fine","fineAmount":${(config && config.fineAmount) || 500000}} theo DT-12.1 (backend chốt phạt đúng mức này, tạm ngưng nhận đơn đến khi nộp đủ).`,
+    '- Nếu ảnh chứng minh khiếu nại của khách sai sự thật (đủ món, giao đúng, khớp thời gian): đặt "liableParty":"customer", "refund":{"amount":0,"route":"none"}, "deduction":{"amount":0,"from":"none"}, "customerPenalty":{"action":"block_cod","days":30} theo PL-IX-3. Chỉ dùng khi ảnh rõ ràng và đối chiếu được với đơn.',
     '',
     '[ĐỊNH DẠNG TRẢ VỀ] Chỉ trả về đúng một khối JSON, không thêm chữ nào khác:',
     '{',
@@ -98,7 +109,8 @@ function buildPrompt(ctx) {
     '  "liableParty": "partner" | "shipper" | "customer" | "none",',
     '  "refund": { "amount": <số nguyên đồng>, "route": "wallet" | "original_method" | "none" },',
     '  "deduction": { "amount": <số nguyên đồng>, "from": "partner" | "shipper" | "none" },',
-    '  "penalty": { "level": "none" | "reminder" | "warning" | "suspend_24h" | "suspend_review" },',
+    '  "penalty": { "level": "none" | "reminder" | "warning" | "suspend_24h" | "suspend_review" | "suspend_until_fine", "fineAmount": <chỉ khi suspend_until_fine> },',
+    '  "customerPenalty": { "action": "none" | "block_cod", "days": <số ngày khi block_cod, mặc định 30> },',
     '  "citations": ["DT-3.3", "PL-VIII-1"],',
     '  "autoApply": true | false,',
     '  "customerMessage": "<3 đến 5 câu tiếng Việt gửi khách, nêu rõ căn cứ>",',
@@ -224,17 +236,69 @@ function isRotatableError(err) {
     || /abort|timeout|timed out/i.test(m);
 }
 
-async function askOneAgent(agent, prompt, doFetch) {
+// ── Ảnh bằng chứng: tải lên Base44 rồi gửi kèm dạng file_urls ─────
+// Chuẩn Base44 (OpenAPI): POST /api/files/apps/{app_id}/upload (multipart)
+// trả về url công khai; tin nhắn nhận thêm "file_urls" để agent xem ảnh
+// trực tiếp (đã xác thực: agent đọc được chữ trong ảnh qua luồng này).
+// Cache theo (agent, url nguồn) để cùng một ảnh không upload lại.
+const uploadedFileCache = new Map();
+
+async function uploadEvidenceFile(agent, sourceUrl, doFetch, signal) {
+  const cacheKey = `${agent.apiUrl}|${sourceUrl}`;
+  if (uploadedFileCache.has(cacheKey)) return uploadedFileCache.get(cacheKey);
+  const origin = new URL(agent.apiUrl).origin;
+  const appId = agent.apiUrl.split('/').filter(Boolean).pop();
+  const imgRes = await doFetch(sourceUrl, { signal });
+  if (!imgRes || imgRes.ok === false) throw new Error(`tải ảnh bằng chứng lỗi HTTP ${imgRes && imgRes.status}`);
+  const ctype = (imgRes.headers && typeof imgRes.headers.get === 'function' && imgRes.headers.get('content-type')) || '';
+  if (ctype && !ctype.startsWith('image/')) throw new Error(`định dạng không phải ảnh: ${ctype}`);
+  if (typeof imgRes.arrayBuffer !== 'function') throw new Error('không đọc được dữ liệu ảnh');
+  const buf = Buffer.from(await imgRes.arrayBuffer());
+  if (!buf.length || buf.length > 20 * 1024 * 1024) throw new Error('ảnh quá lớn hoặc rỗng');
+  const ext = ((String(sourceUrl).match(/\.([a-z0-9]{3,4})(?:\?|$)/i) || [])[1] || 'jpg').toLowerCase();
+  const fd = new FormData();
+  fd.append('file', new Blob([buf], { type: ctype || 'image/jpeg' }), `evidence.${ext}`);
+  fd.append('visibility', 'public');
+  const up = await doFetch(`${origin}/api/files/apps/${appId}/upload`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${agent.apiKey}` },
+    body: fd,
+    signal,
+  });
+  const upText = await up.text();
+  let payload = null;
+  try { payload = JSON.parse(upText); } catch (_) { payload = null; }
+  const url = payload && payload.url;
+  if (!up.ok || !url) throw new Error(`upload ảnh lỗi HTTP ${up.status}: ${String(upText).slice(0, 160)}`);
+  uploadedFileCache.set(cacheKey, url);
+  return url;
+}
+
+async function resolveEvidenceFileUrls(agent, sources, doFetch, signal) {
+  const urls = [];
+  for (const src of (sources || []).slice(0, 4)) {
+    if (!src || typeof src !== 'string' || !/^https?:\/\//i.test(src)) continue;
+    try {
+      urls.push(await uploadEvidenceFile(agent, src, doFetch, signal));
+    } catch (_) { /* ảnh lỗi thì bỏ qua ảnh đó, hồ sơ vẫn xử lý bằng phần còn lại */ }
+  }
+  return urls;
+}
+
+async function askOneAgent(agent, prompt, doFetch, fileSources) {
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), agent.timeoutMs || 45000) : null;
   const signal = ctrl ? ctrl.signal : undefined;
   try {
+    const fileUrls = fileSources && fileSources.length
+      ? await resolveEvidenceFileUrls(agent, fileSources, doFetch, signal)
+      : [];
     const postMessage = async (conversationId) => {
       const url = `${agent.apiUrl}/conversations/${encodeURIComponent(conversationId)}/messages`;
       const res = await doFetch(url, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${agent.apiKey}` },
-        body: JSON.stringify({ content: prompt }),
+        body: JSON.stringify(fileUrls.length ? { content: prompt, file_urls: fileUrls } : { content: prompt }),
         signal,
       });
       const bodyText = await res.text();
@@ -269,7 +333,7 @@ async function askOneAgent(agent, prompt, doFetch) {
   }
 }
 
-async function askAgent({ prompt, config, fetchImpl, logger }) {
+async function askAgent({ prompt, config, fetchImpl, logger, fileSources = [] }) {
   const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
   if (!doFetch) throw new Error('Môi trường không có fetch');
 
@@ -293,7 +357,7 @@ async function askAgent({ prompt, config, fetchImpl, logger }) {
   let lastErr = null;
   for (const agent of ordered) {
     try {
-      const out = await askOneAgent(agent, prompt, doFetch);
+      const out = await askOneAgent(agent, prompt, doFetch, fileSources);
       return { ...out, ms: Date.now() - started, agentUrl: agent.apiUrl };
     } catch (e) {
       lastErr = e;
@@ -316,7 +380,7 @@ function createAgentDecider({ config, fetchImpl = null, logger = console }) {
   return async function agentDecider(ctx) {
     const prompt = buildPrompt({ ...ctx, config });
     try {
-      const out = await askAgent({ prompt, config, fetchImpl, logger });
+      const out = await askAgent({ prompt, config, fetchImpl, logger, fileSources: ctx.evidenceUrls || [] });
       const decision = parseDecision(out.text);
       if (!decision) {
         return { decision: null, error: 'Agent trả lời không có JSON quyết định', ms: out.ms, prompt, text: out.text };

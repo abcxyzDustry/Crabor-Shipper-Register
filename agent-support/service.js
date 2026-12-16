@@ -56,6 +56,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       claimedItemValue: ctx.complaint.claimedItemValue,
       orderValues: orderValues(ctx.order || {}),
       workingDaysOld: fallback.workingDaysOld,
+      partnerText: ctx.partnerText || '',
     });
 
     if (!out || !out.decision) {
@@ -74,6 +75,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       withinWindow: fallback.withinWindow,
       workingDaysOld: fallback.workingDaysOld,
       orderCap: orderValues(ctx.order || {}).total,
+      afterPartnerResponse: ctx.afterPartnerResponse === true,
     });
     return { decision: final, agentError: null, agentMs: out.ms };
   }
@@ -94,6 +96,14 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     // Chủ đơn: khách chỉ khiếu nại đơn của mình
     if (order && input.customerId && String(order.customerId || order.userId || '') !== String(input.customerId)) {
       throw new HttpError(403, 'Đơn hàng không thuộc về tài khoản của bạn');
+    }
+
+    // Khách đã bị xác minh khiếu nại gian dối (PL-IX-3): tạm khóa khiếu nại tự động
+    if (input.customerId && typeof repos.findCustomer === 'function') {
+      const cust = await repos.findCustomer(input.customerId).catch(() => null);
+      if (cust && cust.complaintBlockedUntil && new Date(cust.complaintBlockedUntil) > at) {
+        throw new HttpError(403, `Tài khoản đang bị tạm khóa khiếu nại đến ${new Date(cust.complaintBlockedUntil).toLocaleDateString('vi-VN')} do khiếu nại gian dối đã xác minh (PL-IX-3).`);
+      }
     }
 
     const cls = classify({
@@ -181,6 +191,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         withinWindow: decision.withinWindow,
         workingDaysOld: decision.workingDaysOld,
         autoApply: decision.autoApply,
+        customerPenalty: decision.customerPenalty || { action: 'none', days: 0 },
         by: decision.by || 'engine',
         reasoning: decision.reasoning || '',
         guardNotes: decision.guardNotes || [],
@@ -190,7 +201,8 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       status,
       refund: { amount: decision.refund.amount, route: decision.refund.route, status: decision.refund.amount > 0 ? 'pending' : 'none' },
       deduction: { from: decision.deduction.from, amount: decision.deduction.amount, status: 'none' },
-      penalty: { level: decision.penalty.level, applied: false, note: decision.penalty.label },
+      penalty: { level: decision.penalty.level, applied: false, note: decision.penalty.label, fineAmount: decision.penalty.fineAmount || 0 },
+      customerPenalty: decision.customerPenalty || { action: 'none', days: 0 },
       receivedAt: at,
       partnerDeadline,
       confirmBy: decision.confirmBy,
@@ -425,8 +437,12 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         message: 'Đề xuất tạm ngưng nhưng thiếu bằng chứng: hạ xuống cảnh cáo, chuyển admin xem xét', at,
       });
     }
+    // Phạt nộp tiền (DT-12.1): mức chốt cố định theo điều khoản/config
+    const fineAmount = effective === 'suspend_until_fine'
+      ? (Number(row.penalty && row.penalty.fineAmount) || Number(config.fineAmount) || 500000)
+      : 0;
     if (effective !== 'none' && liableOwner && row.penalty && row.penalty.applied) {
-      result.penalty = { level: row.penalty.level || effective, applied: true, skipped: true };
+      result.penalty = { level: row.penalty.level || effective, applied: true, skipped: true, fineAmount };
     } else if (effective !== 'none' && liableOwner) {
       const restoreAt = effective === 'suspend_24h'
         ? new Date(at.getTime() + config.suspendHours * 3600e3) : null;
@@ -439,15 +455,43 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
           reason: `${row.issueType} (${caseId})`,
           hours: effective === 'suspend_24h' ? config.suspendHours : null,
           restoreAt,
+          fineAmount,
+          caseId,
         });
-        result.penalty = { level: effective, applied: true, restoreAt };
+        result.penalty = { level: effective, applied: true, restoreAt, fineAmount };
         await repos.updateCase(caseId, {
           'penalty.level': effective, 'penalty.applied': true,
           'penalty.note': effective, 'penalty.restoreAt': restoreAt,
+          'penalty.fineAmount': fineAmount,
         });
-        await repos.addEvent({ caseId, type: 'penalty', actor, message: `Áp dụng: ${effective}`, meta: { restoreAt }, at });
+        await repos.addEvent({
+          caseId, type: 'penalty', actor,
+          message: fineAmount > 0 ? `Áp dụng: ${effective}, phạt ${fineAmount}đ (DT-12.1) - tạm dừng nhận đơn đến khi nộp đủ` : `Áp dụng: ${effective}`,
+          meta: { restoreAt, fineAmount }, at,
+        });
       } catch (e) {
-        result.penalty = { level: effective, applied: false, error: e.message };
+        result.penalty = { level: effective, applied: false, error: e.message, fineAmount };
+      }
+    }
+
+    // 2c2. Khách khiếu nại gian dối đã xác minh (PL-IX-3): khóa COD + khiếu nại tự động
+    const custPen = row.customerPenalty && row.customerPenalty.action === 'block_cod'
+      ? row.customerPenalty
+      : (row.decision && row.decision.customerPenalty && row.decision.customerPenalty.action === 'block_cod'
+        ? row.decision.customerPenalty : null);
+    if (custPen && row.customerId && typeof repos.applyCustomerPenalty === 'function') {
+      try {
+        await repos.applyCustomerPenalty({
+          customerId: row.customerId, days: Number(custPen.days) || Number(config.fraudBlockDays) || 30, caseId,
+        });
+        result.customerPenalty = { action: 'block_cod', days: Number(custPen.days) || 30, applied: true };
+        await repos.addEvent({
+          caseId, type: 'customer_penalized', actor,
+          message: `Khách khiếu nại gian dối đã xác minh (PL-IX-3): tạm khóa COD và khiếu nại tự động ${result.customerPenalty.days} ngày`,
+          at,
+        });
+      } catch (e) {
+        result.customerPenalty = { action: 'block_cod', days: Number(custPen.days) || 30, applied: false, error: e.message };
       }
     }
 
@@ -491,6 +535,84 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       message: `Đối tác phản hồi (${evidenceUrls.length} ảnh): ${String(text || '').slice(0, 300)}`,
       meta: { evidenceUrls }, at,
     });
+
+    // Có bằng chứng ảnh: đưa toàn bộ hồ sơ (gồm ảnh giải trình) cho agent
+    // đánh giá lại và ra quyết định cuối (DT-6.4, DT-12.1, PL-IX-3). Lỗi ở
+    // bước này giữ nguyên trạng thái escalated để admin xử lý tay.
+    if (evidenceUrls.length) {
+      try {
+        const cur = await repos.getCase(caseId);
+        if (cur && !TERMINAL.includes(cur.status)) {
+          const found = await repos.findOrder({ orderId: cur.orderId, module: cur.module });
+          const party = await repos.findParty({
+            module: cur.module, partnerId: cur.partnerId, shipperId: cur.shipperId,
+          });
+          const since = new Date(at.getTime() - config.repeatWindowDays * 86400e3);
+          const repeatCount = cur.partnerId
+            ? await repos.countRecentCases({ ownerId: cur.partnerId, since }) : 0;
+          const cls = {
+            issueType: cur.issueType, confidence: cur.confidence || 'medium', hasEvidence: true,
+            matches: (cur.classification && cur.classification.matches) || [],
+            escalateReasons: (cur.classification && cur.classification.escalateReasons) || [],
+          };
+          const { decision } = await resolveDecision({
+            order: found ? found.order : {},
+            module: cur.module,
+            party,
+            cls,
+            complaint: {
+              text: cur.text, hasEvidence: true, evidenceUrls,
+              claimedItemValue: cur.claimedItemValue || 0,
+            },
+            repeatCount,
+            at,
+            partnerText: String(text || ''),
+            afterPartnerResponse: true,
+          });
+          const mergedEvidence = [...new Set([...(cur.evidenceUrls || []), ...evidenceUrls])];
+          const nextStatus = decision.autoApply ? 'auto_applied'
+            : decision.escalate ? 'escalated' : 'pending_approval';
+          await repos.updateCase(caseId, {
+            evidenceUrls: mergedEvidence, hasEvidence: true,
+            decision: {
+              liableParty: decision.liableParty, refund: decision.refund,
+              deduction: decision.deduction, penalty: decision.penalty,
+              customerPenalty: decision.customerPenalty || { action: 'none', days: 0 },
+              flags: decision.flags, citations: decision.citations,
+              withinWindow: decision.withinWindow, workingDaysOld: decision.workingDaysOld,
+              autoApply: decision.autoApply, by: decision.by || 'engine',
+              reasoning: decision.reasoning || '', guardNotes: decision.guardNotes || [],
+            },
+            status: nextStatus,
+            refund: {
+              amount: decision.refund.amount, route: decision.refund.route,
+              status: decision.refund.amount > 0 ? 'pending' : 'none',
+            },
+            deduction: {
+              from: decision.deduction.from, amount: decision.deduction.amount, status: 'none',
+            },
+            penalty: {
+              level: decision.penalty.level, applied: false, note: decision.penalty.label,
+              fineAmount: decision.penalty.fineAmount || 0,
+            },
+            customerPenalty: decision.customerPenalty || { action: 'none', days: 0 },
+            aiDraftReply: decision.customerMessage,
+          });
+          await repos.addEvent({
+            caseId, type: 'decided', actor: 'agent',
+            message: `Đánh giá lại sau giải trình kèm bằng chứng: ${decision.liableParty} chịu trách nhiệm, hoàn ${decision.refund.amount}đ`
+              + (decision.penalty.fineAmount ? `, phạt ${decision.penalty.fineAmount}đ` : `, ${decision.penalty.label}`)
+              + (decision.customerPenalty && decision.customerPenalty.action === 'block_cod' ? ', khóa COD khách gian dối' : ''),
+            meta: { by: decision.by || 'engine', guardNotes: decision.guardNotes || [] }, at,
+          });
+          if (nextStatus === 'auto_applied') {
+            await applyDecision({ caseId, actor: 'agent', reason: 'partner_evidence_review' });
+          }
+        }
+      } catch (e) {
+        logger.error('[SupportAgent] đánh giá lại bằng chứng giải trình lỗi', e.message);
+      }
+    }
     return repos.getCase(caseId);
   }
 
@@ -584,19 +706,31 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     if (row.partnerId) {
       targets.push({ ownerType: row.partnerType === 'shipper' ? 'shipper' : 'partner', ownerId: row.partnerId });
     }
-    // Lỗi thuộc shipper thì shipper của đơn cũng phải nhận thông báo
-    if (decision.liableParty === 'shipper' && row.shipperId
+    // Lỗi thuộc shipper — hoặc hồ sơ đang trong cửa sổ giải trình 24h —
+    // shipper của đơn cũng phải nhận thông báo để chuẩn bị giải trình
+    // kèm ảnh lấy hàng/giao hàng (Điều 6.4), không chờ tới khi bị kết luận.
+    if ((decision.liableParty === 'shipper' || decision.needPartnerResponse) && row.shipperId
       && String(row.shipperId) !== String(row.partnerId)) {
       targets.push({ ownerType: 'shipper', ownerId: row.shipperId });
     }
     if (!targets.length) return;
     const title = decision.severity === 'critical'
       ? 'Khiếu nại nghiêm trọng từ khách'
-      : 'Có khiếu nại mới cần phản hồi';
+      : `Khiếu nại đơn ${row.orderId || ''} — cần giải trình trong 24 giờ`;
+    const issueLabel = ISSUE_LABELS[row.issueType] || row.issueType;
+    const citeRefs = ((decision.citations || row.decision && row.decision.citations || [])
+      .map((c) => (typeof c === 'string' ? c : (c.ref || c.id))).filter(Boolean));
+    const deadlineText = row.partnerDeadline
+      ? new Date(row.partnerDeadline).toLocaleString('vi-VN')
+      : `${decision.partnerWindowHours || 24} giờ`;
     const body = [
+      `Lý do khiếu nại: ${issueLabel}.`,
       decision.partnerMessage,
+      citeRefs.length ? `Căn cứ: ${citeRefs.join(', ')} (Thỏa thuận hợp tác Đối tác và Chính sách nền tảng).` : '',
       decision.deduction.amount > 0 ? `Khấu trừ dự kiến: ${fmt(decision.deduction.amount)} (Điều 7.2, 7.3).` : '',
-      decision.needPartnerResponse ? `Bạn có ${decision.partnerWindowHours} giờ để gửi bằng chứng trong ứng dụng.` : '',
+      decision.needPartnerResponse
+        ? `Vui lòng giải trình trước ${deadlineText}: nộp giải trình kèm ảnh xác nhận lấy hàng và ảnh giao hàng thành công ngay trong ứng dụng.`
+        : '',
     ].filter(Boolean).join(' ').slice(0, 500);
     for (const t of targets) {
       try {
@@ -651,6 +785,9 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     if (result.penalty && result.penalty.applied) {
       partnerLines.push(`Mức xử lý: ${PENALTY_LABEL_VI[result.penalty.level] || result.penalty.level}.`);
     }
+    if (result.penalty && result.penalty.fineAmount > 0) {
+      partnerLines.push(`Khoản phạt ${fmt(result.penalty.fineAmount)} (Điều 12.1): tài khoản tạm dừng nhận đơn mới cho đến khi nộp đủ phạt qua ví hoặc bảng kê đối soát.`);
+    }
     const partnerSummary = partnerLines.join(' ');
 
     if (row.customerId) {
@@ -681,6 +818,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
 const PENALTY_LABEL_VI = {
   none: 'không xử lý', reminder: 'nhắc nhở', warning: 'cảnh cáo bằng văn bản',
   suspend_24h: 'tạm ngưng nhận đơn 24 giờ', suspend_review: 'tạm ngưng để xác minh',
+  suspend_until_fine: 'tạm ngưng nhận đơn đến khi nộp đủ phạt',
 };
 
 function fmt(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; }

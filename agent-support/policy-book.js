@@ -100,6 +100,16 @@ const CLAUSES = {
     ref: 'Điều 11.1',
     text: 'Bên A có quyền cảnh báo, hạn chế tính năng, tạm ngưng hoặc khóa tài khoản theo mức độ vi phạm, thông báo lý do cho Bên B.',
   },
+  'DT-12.1': {
+    doc: 'Thỏa thuận hợp tác Đối tác',
+    ref: 'Điều 12.1',
+    text: 'Trường hợp khiếu nại của Người dùng được xác minh bằng bằng chứng (ảnh giao hàng, ảnh đóng gói, lịch sử đơn) rằng Bên B hoặc Đối tác Giao hàng thực tế giao thiếu, giao sai hoặc làm hư hỏng hàng hóa, Bên A tạm ngưng quyền nhận đơn mới của Bên B và yêu cầu nộp phạt 500.000đ cho mỗi vụ vi phạm đã xác minh. Bên B chỉ được nhận đơn trở lại sau khi đã nộp đủ số tiền phạt. Khoản phạt được khấu trừ từ số dư ví và/hoặc thu qua bảng kê đối soát kế tiếp theo Điều 7.3.',
+  },
+  'PL-IX-3': {
+    doc: 'Chính sách nền tảng, Phần IX',
+    ref: 'Xử lý vi phạm, khiếu nại gian dối',
+    text: 'Trường hợp bằng chứng của Đối tác/Đối tác Giao hàng (ảnh lấy hàng, ảnh giao hàng khớp thời gian và số lượng) chứng minh khiếu nại của Người dùng không đúng sự thật, khiếu nại bị bác bỏ và Người dùng bị tạm khóa tính năng khiếu nại tự động cùng phương thức thanh toán tiền mặt (COD) trong 30 ngày. Thời gian áp dụng tính từ ngày quyết định có hiệu lực; tái phạm sẽ tăng thời gian xử lý theo Điều 11.1.',
+  },
   // Chính sách nền tảng
   'PL-VII-1': {
     doc: 'Chính sách nền tảng, Phần VII',

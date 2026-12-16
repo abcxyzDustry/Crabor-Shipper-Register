@@ -12,6 +12,7 @@ const baseConfig = require('../config');
 const { createService } = require('../service');
 const { createRoutes } = require('../routes');
 const { askAgent, extractText } = require('../agent-bridge');
+const { validateDecision } = require('../validate-decision');
 const { createFakeRepos } = require('./fakes');
 
 const T0 = new Date('2026-12-16T10:00:00+07:00');
@@ -211,6 +212,186 @@ test('createCase với mirrorToSupportTicket=false: không tạo ticket gương 
     mirrorToSupportTicket: false,
   });
   assert.equal(repos.db.tickets.length, 0);
+});
+
+// ── 6. validate: phạt nộp tiền (DT-12.1) + khóa khách gian dối (PL-IX-3) ──
+function fakeFallback() {
+  return {
+    module: 'food', issueType: 'food_missing_item', severity: 'high', confidence: 'high',
+    liableParty: 'shipper', withinWindow: true, workingDaysOld: 0,
+    refund: { amount: 45000, percent: 100, route: 'wallet' },
+    deduction: { from: 'shipper', amount: 45000 },
+    penalty: { level: 'warning', label: 'cảnh cáo bằng văn bản', repeatCount: 0 },
+    autoApply: true, escalate: false, escalateReasons: [], flags: [],
+    citations: [{ id: 'DT-3.3', doc: 'x', ref: 'Điều 3.3', text: 'y' }],
+    customerMessage: 'mặc định', partnerMessage: 'đối tác', needPartnerResponse: false, partnerWindowHours: 24,
+    rule: { module: 'food', citations: ['DT-3.3'], needEvidence: true, penalty: 'warning' },
+    orderValues: { total: 130000 },
+  };
+}
+
+test('validate: suspend_until_fine bị hạ còn cảnh cáo khi thiếu bằng chứng', () => {
+  const d = validateDecision(
+    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'suspend_until_fine', fineAmount: 999999 }, citations: ['DT-12.1'], autoApply: true, customerMessage: 'x' },
+    { fallback: fakeFallback(), module: 'food', config: baseConfig, hasEvidence: false, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
+  );
+  assert.equal(d.penalty.level, 'warning');
+  assert.equal(d.penalty.fineAmount, 0);
+});
+
+test('validate: suspend_until_fine có bằng chứng + sau giải trình -> phạt chốt 500.000đ, tự thi hành', () => {
+  const d = validateDecision(
+    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'suspend_until_fine', fineAmount: 999999 }, citations: ['DT-12.1'], autoApply: true, customerMessage: 'x' },
+    { fallback: fakeFallback(), module: 'food', config: baseConfig, hasEvidence: true, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
+  );
+  assert.equal(d.penalty.level, 'suspend_until_fine');
+  assert.equal(d.penalty.fineAmount, 500000);
+  assert.equal(d.autoApply, true);
+});
+
+test('validate: suspend_until_fine ở lần tiếp nhận đầu (chưa giải trình) không tự thi hành', () => {
+  const d = validateDecision(
+    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'suspend_until_fine' }, citations: ['DT-12.1'], autoApply: true, customerMessage: 'x' },
+    { fallback: fakeFallback(), module: 'food', config: baseConfig, hasEvidence: true, withinWindow: true, orderCap: 130000, afterPartnerResponse: false },
+  );
+  assert.equal(d.penalty.level, 'suspend_until_fine');
+  assert.equal(d.autoApply, false);
+});
+
+test('validate: khách gian dối (liable customer + bằng chứng) -> khóa COD, hoàn tiền về 0', () => {
+  const fb = fakeFallback(); fb.liableParty = 'customer';
+  const d = validateDecision(
+    { issueType: 'food_missing_item', liableParty: 'customer', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 0, from: 'none' }, penalty: { level: 'none' }, customerPenalty: { action: 'block_cod', days: 45 }, citations: ['PL-IX-3'], autoApply: true, customerMessage: 'x' },
+    { fallback: fb, module: 'food', config: baseConfig, hasEvidence: true, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
+  );
+  assert.equal(d.refund.amount, 0);
+  assert.deepEqual(d.customerPenalty, { action: 'block_cod', days: 45 });
+  assert.equal(d.autoApply, true);
+});
+
+test('validate: khóa COD bị bỏ khi thiếu bằng chứng', () => {
+  const fb = fakeFallback(); fb.liableParty = 'customer';
+  const d = validateDecision(
+    { issueType: 'food_missing_item', liableParty: 'customer', refund: { amount: 0, route: 'none' }, customerPenalty: { action: 'block_cod', days: 30 }, citations: ['PL-IX-3'], autoApply: true, customerMessage: 'x' },
+    { fallback: fb, module: 'food', config: baseConfig, hasEvidence: false, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
+  );
+  assert.deepEqual(d.customerPenalty, { action: 'none', days: 0 });
+});
+
+// ── 7. Bridge đính ảnh bằng chứng qua file_urls ──────────────────
+test('askAgent với fileSources: upload ảnh lên Base44 rồi gửi kèm file_urls', async () => {
+  const seen = [];
+  const fetchImpl = async (url, init = {}) => {
+    seen.push({ url, init });
+    if (String(url).startsWith('https://cdn.test/')) {
+      return {
+        ok: true, status: 200,
+        headers: { get: () => 'image/jpeg' },
+        arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+        text: async () => '',
+      };
+    }
+    if (String(url).includes('/api/files/apps/')) {
+      assert.ok(init.body instanceof FormData, 'upload phải là multipart FormData');
+      return { ok: true, status: 200, text: async () => JSON.stringify({ url: 'https://media.base44.test/img.jpg' }) };
+    }
+    if (String(url).endsWith('/conversations')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'conv-img' }) };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ content: 'đã xem ảnh' }) };
+  };
+  delete require.cache[require.resolve('../agent-bridge')];
+  const { askAgent: freshAsk } = require('../agent-bridge');
+  const out = await freshAsk({
+    prompt: 'kiểm tra ảnh', fetchImpl, logger: { warn() {} },
+    fileSources: ['https://cdn.test/evidence1.jpg'],
+    config: { agent: { apiUrl: 'https://app.base44.com/api/agents/accZ', apiKey: 'tok', conversationId: 'default', timeoutMs: 5000 } },
+  });
+  assert.equal(out.text, 'đã xem ảnh');
+  const msgCall = seen.find((s) => s.url.includes('/messages'));
+  const body = JSON.parse(msgCall.init.body);
+  assert.deepEqual(body.file_urls, ['https://media.base44.test/img.jpg']);
+});
+
+// ── 8. Đánh giá lại sau giải trình: phạt shipper / khóa khách gian dối ──
+function worldWithAgent(agentDecision) {
+  const repos = createFakeRepos({
+    orders: [{
+      orderId: 'ORD-1', module: 'food', customerId: 'u1', partnerId: 'p1', shipperId: 's1',
+      items: [{ name: 'Cơm gà xối mỡ', qty: 2, price: 45000 }, { name: 'Trà đào cam sả', qty: 1, price: 25000 }],
+      total: 115000, shipFee: 15000, finalTotal: 130000,
+      paymentMethod: 'wallet', paymentStatus: 'paid', createdAt: T0, deliveredAt: T0,
+    }],
+    partners: [{ _id: 'p1', bizName: 'Quán Cơm Cô Ba' }],
+    shippers: [{ _id: 's1', fullName: 'Trần Văn Ship' }],
+    customers: [{ _id: 'u1', fullName: 'Khách A' }],
+    wallets: { 'partner:p1': 500000, 'shipper:s1': 500000, 'user:u1': 0 },
+  });
+  const fetchImpl = async () => ({
+    ok: true, status: 200,
+    text: async () => JSON.stringify({ content: JSON.stringify(agentDecision) }),
+  });
+  const config = {
+    ...baseConfig, useAgentDecider: true, decider: 'agent',
+    agent: { apiUrl: 'https://agent.test/api/agents/t', apiKey: 'k', conversationId: 'default', timeoutMs: 5000, fallbackToEngine: true },
+  };
+  const service = createService({ repos, config, clock: () => T0, logger: { error() {}, warn() {}, log() {} }, fetchImpl });
+  return { repos, service };
+}
+
+test('shipper nộp ảnh giao thiếu: agent phạt 500k (DT-12.1), tạm dừng nhận đơn', async () => {
+  const { repos, service } = worldWithAgent({
+    issueType: 'food_missing_item', liableParty: 'shipper',
+    refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' },
+    penalty: { level: 'suspend_until_fine', fineAmount: 999999 },
+    citations: ['DT-12.1', 'DT-6.4'], autoApply: true,
+    customerMessage: 'CRABOR xác minh giao thiếu và đã hoàn 45.000đ theo Điều 12.1.', reasoning: 'Ảnh hộp đồ thiếu một phần.',
+  });
+  const row = await service.createCase({ text: 'Shipper giao thiếu 1 phần cơm gà', orderId: 'ORD-1', customerId: 'u1' });
+  assert.notEqual(row.status, 'resolved', 'chưa giải trình thì chưa phạt ngay');
+
+  const after = await service.partnerRespond({
+    caseId: row.caseId, text: 'Ảnh lấy hàng đủ, ảnh giao hàng đây ạ',
+    evidenceUrls: ['https://x/pickup.jpg', 'https://x/delivery.jpg'],
+  });
+  assert.equal(after.status, 'resolved');
+  assert.equal(repos.db.wallets['user:u1'], 45000);
+  const pen = repos.db.penalties.find((p) => p.level === 'suspend_until_fine');
+  assert.ok(pen, 'phải có phạt suspend_until_fine');
+  assert.equal(pen.fineAmount, 500000, 'mức phạt chốt 500.000đ bất chấp agent đề xuất khác');
+  const fine = repos.db.deductions.find((d) => d.status === 'pending' && d.ownerType === 'shipper');
+  assert.ok(fine && fine.amount === 500000, 'phải ghi sổ phạt chờ nộp');
+  assert.equal(repos.db.shippers[0].finePending, 500000);
+});
+
+test('ảnh chứng minh khách gian dối: bác khiếu nại, khóa COD 30 ngày (PL-IX-3)', async () => {
+  const { repos, service } = worldWithAgent({
+    issueType: 'food_missing_item', liableParty: 'customer',
+    refund: { amount: 0, route: 'none' }, deduction: { amount: 0, from: 'none' },
+    penalty: { level: 'none' }, customerPenalty: { action: 'block_cod', days: 30 },
+    citations: ['PL-IX-3', 'PL-VIII-2'], autoApply: true,
+    customerMessage: 'CRABOR đã đối chiếu ảnh giao hàng: đơn giao đủ món. Khiếu nại bị bác theo PL-VIII-2.',
+    reasoning: 'Ảnh giao hàng đủ 2 phần cơm, niêm phong nguyên vẹn.',
+  });
+  const row = await service.createCase({ text: 'Đơn thiếu 1 phần cơm gà', orderId: 'ORD-1', customerId: 'u1' });
+  const after = await service.partnerRespond({
+    caseId: row.caseId, text: 'Giao đủ 2 phần, có ảnh hộp niêm phong',
+    evidenceUrls: ['https://x/delivery.jpg'],
+  });
+  assert.equal(after.status, 'resolved');
+  assert.equal(repos.db.wallets['user:u1'], 0, 'không hoàn tiền cho khiếu nại sai');
+  assert.equal(repos.db.customerPenalties.length, 1);
+  assert.equal(repos.db.customerPenalties[0].days, 30);
+  assert.ok(repos.db.customers[0].codBlockedUntil, 'khách bị khóa COD tạm thời');
+});
+
+test('khách đang bị khóa khiếu nại (PL-IX-3) gửi khiếu nại mới bị chặn 403', async () => {
+  const { repos, service } = makeWorld();
+  repos.db.customers[0].complaintBlockedUntil = new Date(T0.getTime() + 10 * 86400e3);
+  await assert.rejects(
+    () => service.createCase({ text: 'Đơn thiếu món', orderId: 'ORD-1', customerId: 'u1' }),
+    (e) => e.status === 403,
+  );
 });
 
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────

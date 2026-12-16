@@ -11,13 +11,14 @@
 
 const { CLAUSES, ISSUES } = require('./policy-book');
 
-const PENALTY_RANK = { none: 0, reminder: 1, warning: 2, suspend_24h: 3, suspend_review: 4 };
+const PENALTY_RANK = { none: 0, reminder: 1, warning: 2, suspend_24h: 3, suspend_review: 4, suspend_until_fine: 5 };
 const PENALTY_LABEL = {
   none: 'không xử lý',
   reminder: 'nhắc nhở',
   warning: 'cảnh cáo bằng văn bản',
   suspend_24h: 'tạm ngưng nhận đơn 24 giờ',
   suspend_review: 'tạm ngưng để xác minh',
+  suspend_until_fine: 'tạm ngưng nhận đơn đến khi nộp đủ phạt',
 };
 const SEVERITY_RANK = { low: 1, medium: 2, high: 3, critical: 4 };
 
@@ -250,7 +251,9 @@ function decide({ order, party, classification, complaint, config, repeatCount =
     workingDaysOld,
     refund: { amount: refundAmount, percent: rule.refundPercent, route: refundRoute, paid: v.paid, paymentMethod: v.paymentMethod },
     deduction: { from: liable === 'partner' || liable === 'shipper' ? liable : null, amount: deduction },
-    penalty: { level: penalty, label: PENALTY_LABEL[penalty] || penalty, repeatCount },
+    penalty: { level: penalty, label: PENALTY_LABEL[penalty] || penalty, repeatCount, fineAmount: 0 },
+    // Bộ luật nội bộ không xem được ảnh nên không tự kết luận gian dối/phạt (DT-12.1, PL-IX-3)
+    customerPenalty: { action: 'none', days: 0 },
     needPartnerResponse,
     partnerWindowHours,
     autoApply,

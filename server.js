@@ -1685,6 +1685,8 @@ const userSchema = new mongoose.Schema({
   bankAccount:     { bankName: String, accountNo: String, accountName: String },
   cancelCount:     { type: Number, default: 0, min: 0 }, // số lần hủy đơn
   cashBlocked:     { type: Boolean, default: false },      // bị khóa thanh toán tiền mặt
+  codBlockedUntil: { type: Date, default: null },          // khiếu nại gian dối (PL-IX-3): tạm khóa COD đến mốc này
+  complaintBlockedUntil: { type: Date, default: null },    // tạm khóa khiếu nại tự động đến mốc này (PL-IX-3)
   walletLocked:    { type: Boolean, default: false },      // bị khóa ví CRABOR vĩnh viễn (bùng đơn)
   walletLockedReason: { type: String, trim: true },
   walletLockedAt:  { type: Date },
@@ -1833,6 +1835,8 @@ const shipperSchema = new mongoose.Schema({
   lastName:    { type: String, required: true, trim: true, maxlength: 50 },
   fullName:    { type: String, trim: true },
   isAccepting:  { type: Boolean, default: true },
+  finePending:  { type: Number, default: 0, min: 0 },   // tổng phạt chưa nộp (DT-12.1), >0 thì bị chặn nhận đơn
+  fineSuspended:{ type: Boolean, default: false },      // đang tạm dừng nhận đơn vì nợ phạt
   walletBalance: { type: Number, default: 0, min: 0 },
   walletEarned:  { type: Number, default: 0, min: 0 },
   featured:     { type: Boolean, default: false }, // spotlight trên app
@@ -1942,6 +1946,8 @@ const partnerBase = {
   phone:        { type: String, required: true, unique: true, trim: true,
                   validate: { validator: v => PHONE_RE.test(v), message: "SĐT không hợp lệ" } },
   isAccepting:  { type: Boolean, default: true },
+  finePending:  { type: Number, default: 0, min: 0 },   // tổng phạt chưa nộp (DT-12.1)
+  fineSuspended:{ type: Boolean, default: false },      // đang tạm dừng nhận đơn vì nợ phạt
   walletBalance: { type: Number, default: 0, min: 0 },
   walletEarned:  { type: Number, default: 0, min: 0 },
   featured:     { type: Boolean, default: false }, // spotlight trên app
@@ -2152,6 +2158,8 @@ adminNotes:  { type: String, trim: true },
   blockedUntil:     { type: Date },          // khóa quán tới giờ này (vd 24h)
   blockReason:      { type: String, trim: true }, // lý do block (hiển thị cho quán)
   blockViolation:   { type: String, trim: true }, // món/from khóa đã vi phạm
+  finePending:      { type: Number, default: 0, min: 0 },   // tổng phạt chưa nộp (DT-12.1)
+  fineSuspended:    { type: Boolean, default: false },      // đang tạm dừng nhận đơn vì nợ phạt
     // ----------------------------------------------------------
     // Tai lieu dinh kem --------------------------------------
     // Thieu field nay thi FoodPartner KHONG co documents. Mongoose che do strict nen
@@ -2465,7 +2473,7 @@ const WalletTx = mongoose.model('WalletTx', walletTxSchema);
 const notificationSchema = new mongoose.Schema({
   ownerType: { type: String, enum: ['user','shipper','partner'], required: true },
   ownerId:   { type: mongoose.Schema.Types.ObjectId, required: true },
-  type:      { type: String, enum: ['featured','new_order','income','withdraw','topup','product','cash_due','support','warning','system','block','contract'], default: 'system' },
+  type:      { type: String, enum: ['featured','new_order','income','withdraw','topup','product','cash_due','support','support_case','warning','system','block','contract'], default: 'system' },
   title:     { type: String, required: true, trim: true },
   body:      { type: String, trim: true, maxlength: 500 },
   ref:       { type: String, trim: true },               // orderId, productId...
@@ -4814,8 +4822,65 @@ const run = async (s) => {
       }], { session: s });
       return doc.walletBalance;
     };
-    return session ? run(session) : inWalletTx(run);
+    const bal = session ? await run(session) : await inWalletTx(run);
+    // Nộp phạt tự động (DT-12.1): ví vừa được cộng tiền mà đang nợ phạt thì
+    // thu phạt ngay khi đủ số dư, đủ hết thì mở lại nhận đơn.
+    if (!session && (ownerType === 'shipper' || ownerType === 'partner')) {
+      await settleOwnerFines(ownerId, ownerType).catch(() => {});
+    }
+    return bal;
   }
+
+// Khóa COD tạm thời vì khiếu nại gian dối đã xác minh (PL-IX-3)
+function codTempBlocked(user) {
+  return !!(user && user.codBlockedUntil && new Date(user.codBlockedUntil).getTime() > Date.now());
+}
+function codBlockMessage(user) {
+  return codTempBlocked(user)
+    ? `Tài khoản tạm khóa thanh toán tiền mặt (COD) đến ${new Date(user.codBlockedUntil).toLocaleDateString('vi-VN')} do khiếu nại gian dối đã xác minh (PL-IX-3). Vui lòng dùng PayOS, SePay hoặc ví CRABOR.`
+    : "Bạn đã hủy đơn quá 2 lần. Vui lòng dùng PayOS, SePay hoặc ví CRABOR.";
+}
+
+// Thu các khoản phạt đang chờ (PartnerDeduction status=pending, DT-12.1) từ
+// ví khi số dư đủ; nộp đủ hết thì gỡ tạm dừng nhận đơn.
+async function settleOwnerFines(ownerId, ownerType) {
+  const PartnerDeduction = mongoose.models.PartnerDeduction;
+  if (!PartnerDeduction || !ownerId) return;
+  const pending = await PartnerDeduction.find({ ownerId, ownerType, status: 'pending' }).sort({ createdAt: 1 }).lean();
+  if (!pending.length) return;
+  let Model = null;
+  if (ownerType === 'shipper') Model = Shipper;
+  else {
+    const found = await findPartnerDoc(ownerId, null).catch(() => null);
+    Model = found && found.Model;
+  }
+  if (!Model) return;
+  for (const ded of pending) {
+    const amt = Number(ded.amount) || 0;
+    if (!amt) continue;
+    const doc = await Model.findById(ownerId).select('walletBalance').lean();
+    if (!doc || Number(doc.walletBalance || 0) < amt) break; // chưa đủ tiền: chờ lần nạp ví sau
+    await walletDebit(ownerId, ownerType, amt, 'debit', 'FINE-' + (ded.caseId || ded._id), `Nộp phạt khiếu nại ${ded.caseId || ''} (DT-12.1)`);
+    await PartnerDeduction.findByIdAndUpdate(ded._id, { $set: { status: 'applied', note: 'Đã thu từ ví' } });
+    await Model.findByIdAndUpdate(ownerId, { $inc: { finePending: -amt } });
+    const chk = await Model.findById(ownerId).select('finePending').lean();
+    if (chk && Number(chk.finePending || 0) < 0) {
+      await Model.findByIdAndUpdate(ownerId, { $set: { finePending: 0 } });
+    }
+  }
+  const after = await Model.findById(ownerId).select('finePending fineSuspended blockReason').lean();
+  if (after && Number(after.finePending || 0) <= 0) {
+    await Model.findByIdAndUpdate(ownerId, { $set: { finePending: 0, fineSuspended: false, isAccepting: true } });
+    if (ownerType === 'partner' && String(after.blockReason || '').startsWith('FINE:')) {
+      await Model.findByIdAndUpdate(ownerId, { $unset: { blockReason: 1, blockedUntil: 1 } }).catch(() => {});
+    }
+    await notifyUser(ownerType, ownerId, {
+      type: 'support', title: 'Đã mở lại nhận đơn',
+      body: 'Bạn đã nộp đủ khoản phạt theo Điều 12.1. Tài khoản đã được mở lại nhận đơn bình thường.',
+      ref: '', refModule: 'support',
+    }).catch(() => {});
+  }
+}
 async function walletDebit(ownerId, ownerType, amount, type='debit', ref, note) {
   if (ownerType === 'partner') {
     // VI GOP: 1 SDT co the co nhieu quan (food + giat-la) nhung xai chung 1 pool.
@@ -5726,6 +5791,9 @@ app.patch("/api/partner/accepting", async (req, res) => {
     const partner = await getSessionFoodPartner(req);
     if (!partner) return res.status(401).json({ success: false, message: "Chưa đăng nhập" });
     const isAccepting = req.body.isAccepting ?? req.body.accepting;
+    if (!!isAccepting && Number(partner.finePending || 0) > 0) {
+      return res.status(403).json({ success: false, needFine: true, finePending: Number(partner.finePending), message: `Quán đang nợ khoản phạt ${Number(partner.finePending).toLocaleString('vi-VN')}đ (Điều 12.1). Nộp đủ phạt qua ví để nhận đơn trở lại.` });
+    }
     const mod = "food_partner";
     const Model = getPartnerModel(mod);
     await Model.findByIdAndUpdate(partner._id, { isAccepting: !!isAccepting });
@@ -6083,6 +6151,11 @@ app.post("/api/support/order", async (req, res) => {
     // shipper/partner thật và đốt quota AI phân tích.
     await loadSessionFromHeader(req, res);
     if (!req.session?.userId) return res.status(401).json({ success:false, message:"Chưa đăng nhập" });
+    // Khách bị xác minh khiếu nại gian dối (PL-IX-3): tạm khóa khiếu nại tự động
+    const _custBlock = await User.findById(req.session.userId).select("complaintBlockedUntil").lean().catch(() => null);
+    if (_custBlock?.complaintBlockedUntil && new Date(_custBlock.complaintBlockedUntil) > new Date()) {
+      return res.status(403).json({ success:false, message:`Tài khoản đang bị tạm khóa khiếu nại đến ${new Date(_custBlock.complaintBlockedUntil).toLocaleDateString('vi-VN')} do khiếu nại gian dối đã xác minh (PL-IX-3).` });
+    }
     if (!rateLimit('supord:' + String(req.session.userId), 10))
       return res.status(429).json({ success:false, message:"Gửi hỗ trợ quá nhiều lần. Vui lòng thử lại sau ít phút." });
 
@@ -15346,10 +15419,10 @@ app.post("/api/cleaning/order", async (req, res) => {
 if (!serviceId || !address || !finalDate) {
       return res.status(400).json({ success: false, message: "Thiếu thông tin: cần serviceId, address, date" });
     }
-    const user = await User.findById(customerId).select("fullName phone cashBlocked");
+    const user = await User.findById(customerId).select("fullName phone cashBlocked codBlockedUntil");
     const pmCleaning = paymentMethod || "cash";
-    if (pmCleaning === "cash" && user?.cashBlocked) {
-      return res.status(403).json({ success: false, message: "Bạn đã hủy đơn quá 2 lần. Vui lòng dùng PayOS, SePay hoặc ví CRABOR.", cashBlocked: true });
+    if (pmCleaning === "cash" && (user?.cashBlocked || codTempBlocked(user))) {
+      return res.status(403).json({ success: false, message: codBlockMessage(user), cashBlocked: true });
     }
     // ── ÁP VOUCHER (trước đây bị bỏ qua → khách xem giảm giá nhưng không được trừ) ──
     // Giá gói theo catalog cố định phía server (khớp app) — bỏ qua price client gửi
@@ -16477,12 +16550,12 @@ app.post("/api/laundry/order", async (req, res) => {
     if (!providerId || !packageId || !turnaround || !pickupAddress)
       return res.status(400).json({ success: false, message: "Thiếu thông tin đặt đơn" });
 
-    const user     = await User.findById(req.session.userId).select("fullName phone cashBlocked walletLocked");
+    const user     = await User.findById(req.session.userId).select("fullName phone cashBlocked codBlockedUntil walletLocked");
     const provider = await GiatLa.findById(providerId).select("bizName isAccepting lastLat lastLng packages pricePerKg");
     if (!provider) return res.status(404).json({ success: false, message: "Không tìm thấy cửa hàng" });
     if (!provider.isAccepting) return res.status(400).json({ success: false, message: "Cửa hàng đang tạm nghỉ" });
-    if ((paymentMethod || "cash") === "cash" && user?.cashBlocked) {
-      return res.status(403).json({ success: false, message: "Tiền mặt của bạn đã bị khóa vĩnh viễn do bùng đơn. Vui lòng dùng PayOS hoặc SePay.", cashBlocked: true });
+    if ((paymentMethod || "cash") === "cash" && (user?.cashBlocked || codTempBlocked(user))) {
+      return res.status(403).json({ success: false, message: codTempBlocked(user) && !user.cashBlocked ? codBlockMessage(user) : "Tiền mặt của bạn đã bị khóa vĩnh viễn do bùng đơn. Vui lòng dùng PayOS hoặc SePay.", cashBlocked: true });
     }
 
     // Đơn giá từ gói của quán trong DB × hệ số turnaround phía server
@@ -17321,6 +17394,9 @@ app.patch("/api/laundry/partner/accepting", async (req, res) => {
     const partner = await findLaundryPartner(req);
     if (!partner) return res.status(401).json({ success: false });
     const { accepting } = req.body;
+    if (accepting && Number(partner.finePending || 0) > 0) {
+      return res.status(403).json({ success: false, needFine: true, finePending: Number(partner.finePending), message: `Quán đang nợ khoản phạt ${Number(partner.finePending).toLocaleString('vi-VN')}đ (Điều 12.1). Nộp đủ phạt qua ví để nhận đơn trở lại.` });
+    }
     partner.isAccepting = accepting;
     await partner.save();
     res.json({ success: true, isAccepting: accepting });
@@ -19890,12 +19966,12 @@ app.post("/api/order", async (req, res) => {
     if (!items?.length && !fromAddress) 
       return res.status(400).json({ success: false, message: "Thiếu thông tin đơn hàng" });
 
-    const user = await User.findById(req.session.userId).select("fullName phone cancelCount cashBlocked walletLocked walletLockedReason");
+    const user = await User.findById(req.session.userId).select("fullName phone cancelCount cashBlocked codBlockedUntil walletLocked walletLockedReason");
     
     // Block COD nếu bị khóa
     const pmMethod = req.body.paymentMethod || "cash";
-    if (pmMethod === "cash" && user?.cashBlocked) {
-      return res.status(403).json({ success: false, message: "Bạn đã hủy đơn quá 2 lần. Vui lòng dùng PayOS, SePay hoặc ví CRABOR.", cashBlocked: true });
+    if (pmMethod === "cash" && (user?.cashBlocked || codTempBlocked(user))) {
+      return res.status(403).json({ success: false, message: codBlockMessage(user), cashBlocked: true });
     }
     // Block ví CRABOR nếu bị khóa vĩnh viễn (bùng đơn)
     if (pmMethod === "wallet" && user?.walletLocked) {
@@ -20324,8 +20400,11 @@ app.patch("/api/orders/:id/status", async (req, res) => {
       }
       // Chặn nếu shipper chưa hoàn tất xác minh danh tính (CCCD + gương mặt)
       if (req.session.shipperId) {
-        const _sh = await Shipper.findById(req.session.shipperId).select("status documents feeStatus fee identityVerified").lean().catch(() => null);
+        const _sh = await Shipper.findById(req.session.shipperId).select("status documents feeStatus fee identityVerified finePending").lean().catch(() => null);
         if (_sh) {
+          if (Number(_sh.finePending || 0) > 0) {
+            return res.status(403).json({ success: false, needFine: true, finePending: Number(_sh.finePending), message: `Bạn đang nợ khoản phạt ${Number(_sh.finePending).toLocaleString('vi-VN')}đ (Điều 12.1). Nộp đủ phạt qua ví CRABOR để được nhận đơn trở lại.` });
+          }
           const doc = _sh.documents || {};
           const hasDocs = !!doc.cccdFront && !!doc.cccdBack && !!doc.selfie;
           const verified = !!_sh.identityVerified || hasDocs;
@@ -20544,11 +20623,11 @@ app.post("/api/ride/book", async (req, res) => {
     if (!vehicleType || !fromAddress || !toAddress)
       return res.status(400).json({ success: false, message: "Thiếu thông tin đặt xe" });
 
-    const user = await User.findById(req.session.userId).select("fullName phone cashBlocked walletLocked");
+    const user = await User.findById(req.session.userId).select("fullName phone cashBlocked codBlockedUntil walletLocked");
 
     // Khóa vĩnh viễn do bùng đơn: cấm cash + ví (chỉ còn PayOS/SePay)
-    if ((ridePayMethod || "cash") === "cash" && user?.cashBlocked) {
-      return res.status(403).json({ success: false, message: "Tiền mặt của bạn đã bị khóa vĩnh viễn do bùng đơn. Vui lòng dùng PayOS hoặc SePay.", cashBlocked: true });
+    if ((ridePayMethod || "cash") === "cash" && (user?.cashBlocked || codTempBlocked(user))) {
+      return res.status(403).json({ success: false, message: codTempBlocked(user) && !user.cashBlocked ? codBlockMessage(user) : "Tiền mặt của bạn đã bị khóa vĩnh viễn do bùng đơn. Vui lòng dùng PayOS hoặc SePay.", cashBlocked: true });
     }
     if ((ridePayMethod || "cash") === "wallet" && user?.walletLocked) {
       return res.status(403).json({ success: false, message: "Ví CRABOR của bạn đã bị khóa vĩnh viễn do bùng đơn. Vui lòng dùng PayOS hoặc SePay.", walletLocked: true });
@@ -20748,7 +20827,10 @@ app.post("/api/ride/:orderId/accept", async (req, res) => {
       return res.status(403).json({ success: false, message: "Bạn đang nợ tiền mặt quá 24h. Vui lòng chuyển tiền về công ty tại màn 'Thanh toán chi phí đơn tiền mặt'." });
     }
 
-    const shipper = await Shipper.findById(req.session.shipperId).select("fullName phone vehiclePlate location");
+    const shipper = await Shipper.findById(req.session.shipperId).select("fullName phone vehiclePlate location finePending");
+    if (shipper && Number(shipper.finePending || 0) > 0) {
+      return res.status(403).json({ success: false, needFine: true, finePending: Number(shipper.finePending), message: `Bạn đang nợ khoản phạt ${Number(shipper.finePending).toLocaleString('vi-VN')}đ (Điều 12.1). Nộp đủ phạt qua ví CRABOR để được nhận cuốc trở lại.` });
+    }
 
     // ── CHỐT CUỐC: chỉ DUY NHẤT 1 tài xế được nhận (atomic claim) ──
     // Kèm điều kiện status để 2 request đua (khách huỷ vs shipper nhận) thì huỷ thắng
@@ -21574,7 +21656,7 @@ app.post("/api/shipper/online", async (req, res) => {
     }
     const { lat, lng } = req.body;
     // Chặn bật online nếu chưa hoàn tất xác minh danh tính hoặc chưa đóng phí đăng ký
-    const _gating = await Shipper.findById(req.session.shipperId).select("documents feeStatus identityVerified").lean().catch(() => null);
+    const _gating = await Shipper.findById(req.session.shipperId).select("documents feeStatus identityVerified finePending fineSuspended").lean().catch(() => null);
     if (_gating) {
       const _doc = _gating.documents || {};
       const _verified = !!_gating.identityVerified || (!!_doc.cccdFront && !!_doc.cccdBack && !!_doc.selfie);
@@ -21583,6 +21665,9 @@ app.post("/api/shipper/online", async (req, res) => {
       }
       if (_gating.feeStatus !== "paid") {
         return res.status(403).json({ success: false, needFee: true, message: "Bạn chưa hoàn tất nghĩa vụ thanh toán phí đăng ký shipper. Vui lòng thanh toán tại màn 'Thu nhập' để nhận đơn." });
+      }
+      if (Number(_gating.finePending || 0) > 0) {
+        return res.status(403).json({ success: false, needFine: true, finePending: Number(_gating.finePending), message: `Bạn đang nợ khoản phạt ${Number(_gating.finePending).toLocaleString('vi-VN')}đ (Điều 12.1). Nộp đủ phạt qua ví CRABOR để được nhận đơn trở lại.` });
       }
     }
     const updateData = { online: true, isAccepting: true, lastSeen: new Date() };

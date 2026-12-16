@@ -40,7 +40,8 @@ function createFakeRepos(seed = {}) {
     notifications: [],
     tickets: [],
     wallets: seed.wallets || {},   // key: `${ownerType}:${id}` -> balance
-    penalties: [],                 // { ownerId, partyType, level, restoreAt }
+    penalties: [],                 // { ownerId, partyType, level, restoreAt, fineAmount }
+    customerPenalties: [],         // { customerId, days }
     seq: 0,
   };
 
@@ -133,8 +134,23 @@ function createFakeRepos(seed = {}) {
     async createDeduction(data) { const d = { ...data, _id: id('ded') }; db.deductions.push(d); return d; },
     async listPendingDeductions({ ownerId }) { return db.deductions.filter((d) => String(d.ownerId) === String(ownerId) && d.status === 'pending'); },
 
-    async applyPenalty({ partyType, ownerId, level, restoreAt }) {
-      db.penalties.push({ ownerId, partyType, level, restoreAt });
+    async applyPenalty({ partyType, ownerId, level, restoreAt, fineAmount = 0, caseId = '', reason = '' }) {
+      db.penalties.push({ ownerId, partyType, level, restoreAt, fineAmount, caseId });
+      if (level === 'suspend_until_fine' && Number(fineAmount) > 0) {
+        const d = { caseId, ownerId, ownerType: partyType, amount: Number(fineAmount), status: 'pending', reason, _id: id('ded') };
+        db.deductions.push(d);
+        const doc = (partyType === 'shipper' ? db.shippers : db.partners).find((x) => String(x._id) === String(ownerId));
+        if (doc) { doc.finePending = (Number(doc.finePending) || 0) + Number(fineAmount); doc.fineSuspended = true; }
+      }
+      return true;
+    },
+    async applyCustomerPenalty({ customerId, days = 30 }) {
+      db.customerPenalties.push({ customerId, days });
+      const u = db.customers.find((x) => String(x._id) === String(customerId));
+      if (u) {
+        const until = new Date(Date.now() + Math.max(1, Number(days) || 30) * 86400e3);
+        u.codBlockedUntil = until; u.complaintBlockedUntil = until;
+      }
       return true;
     },
     async restorePenalty({ ownerId }) {

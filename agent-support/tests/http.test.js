@@ -101,7 +101,8 @@ test('HTTP: đối tác xem được case của mình, không xem được case 
       { text: 'Quán đã giao đủ, có ảnh', evidenceUrls: ['https://x/q.jpg'] }, { 'x-test-partner': 'p1' });
     assert.equal(right.status, 200);
     const j = await right.json();
-    assert.equal(j.data.status, 'escalated');
+    // Bằng chứng được đánh giá lại ngay (không còn chuyển admin mặc định)
+    assert.equal(j.data.status, 'resolved');
   });
 });
 

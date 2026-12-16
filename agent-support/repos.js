@@ -41,7 +41,7 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
 
     async findCustomer(customerId) {
       if (!customerId) return null;
-      return safe(() => User.findById(customerId).select('fullName phone email pushToken walletBalance').lean());
+      return safe(() => User.findById(customerId).select('fullName phone email pushToken walletBalance codBlockedUntil complaintBlockedUntil').lean());
     },
 
     // ── Đối tác / người làm ───────────────────────────────
@@ -133,12 +133,30 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
     },
 
     // ── Xử lý vi phạm ─────────────────────────────────────
-    async applyPenalty({ module, partyType, ownerId, level, reason, hours, restoreAt }) {
+    async applyPenalty({ module, partyType, ownerId, level, reason, hours, restoreAt, fineAmount = 0, caseId = '' }) {
       if (!ownerId || level === 'none' || level === 'reminder' || level === 'warning') return false;
+      const isFine = level === 'suspend_until_fine' && Number(fineAmount) > 0;
+      if (isFine) {
+        // Ghi sổ phạt chờ thu: nộp đủ (tự khấu trừ khi ví đủ tiền, xem
+        // settleOwnerFines ở server.js) mới mở lại nhận đơn — DT-12.1.
+        await safe(() => PartnerDeduction.create({
+          caseId: caseId || undefined, ownerId, ownerType: partyType,
+          amount: Number(fineAmount), status: 'pending',
+          reason: `Phạt khiếu nại ${reason} (DT-12.1)`.slice(0, 300),
+          statementRef: 'FINE-' + String(caseId || Date.now()),
+        }));
+      }
       if (partyType === 'shipper') {
-        return !!(await safe(() => Shipper.updateOne({ _id: ownerId }, {
-          $set: { isAccepting: false, adminNotes: `[SupportAgent] ${level}: ${reason}`.slice(0, 500) },
-        })));
+        const upd = isFine
+          ? {
+            $set: {
+              isAccepting: false, fineSuspended: true,
+              adminNotes: `[SupportAgent] ${level}: ${reason} — nộp phạt ${Number(fineAmount).toLocaleString('vi-VN')}đ để nhận đơn lại (DT-12.1)`.slice(0, 500),
+            },
+            $inc: { finePending: Number(fineAmount) },
+          }
+          : { $set: { isAccepting: false, adminNotes: `[SupportAgent] ${level}: ${reason}`.slice(0, 500) } };
+        return !!(await safe(() => Shipper.updateOne({ _id: ownerId }, upd)));
       }
       for (const M of partnerModels) {
         const found = await safe(() => M.findById(ownerId).select('_id').lean());
@@ -146,10 +164,34 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
         const patch = { isAccepting: false };
         // FoodPartner có sẵn cơ chế chặn theo giờ
         if (hours) { patch.blockedUntil = restoreAt; patch.blockReason = reason.slice(0, 300); }
-        await M.updateOne({ _id: ownerId }, { $set: patch });
+        const upd = isFine
+          ? {
+            $set: {
+              ...patch, fineSuspended: true,
+              blockReason: `FINE:${Number(fineAmount)}:${reason}`.slice(0, 300),
+            },
+            $unset: { blockedUntil: 1 },
+            $inc: { finePending: Number(fineAmount) },
+          }
+          : { $set: patch };
+        await M.updateOne({ _id: ownerId }, upd);
         return true;
       }
       return false;
+    },
+    // Khách khiếu nại gian dối đã xác minh (PL-IX-3): tạm khóa COD + khiếu nại tự động
+    async applyCustomerPenalty({ customerId, days = 30 }) {
+      if (!customerId || !User) return false;
+      const until = new Date(Date.now() + Math.max(1, Number(days) || 30) * 86400e3);
+      const cur = await safe(() => User.findById(customerId).select('codBlockedUntil complaintBlockedUntil').lean());
+      const later = (a) => new Date(Math.max(until.getTime(), a ? new Date(a).getTime() : 0));
+      await safe(() => User.findByIdAndUpdate(customerId, {
+        $set: {
+          codBlockedUntil: later(cur && cur.codBlockedUntil),
+          complaintBlockedUntil: later(cur && cur.complaintBlockedUntil),
+        },
+      }));
+      return true;
     },
     async restorePenalty({ partyType, ownerId }) {
       if (partyType === 'shipper') {

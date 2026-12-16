@@ -89,8 +89,11 @@ test('không có ảnh: chờ đối tác 24h, hết hạn thì tự áp dụng'
   assert.equal(repos.db.wallets['user:u1'], 45000);
 });
 
-// ── 3. Đối tác gửi bằng chứng thì chuyển người thật ─────────
-test('đối tác phản hồi kèm ảnh: chuyển admin, chưa hoàn tiền', async () => {
+// ── 3. Đối tác gửi bằng chứng: đánh giá lại và quyết định ngay ───
+// Hành vi cũ: chuyển admin. Nay: bằng chứng được đưa cho agent/bộ luật
+// đánh giá lại (DT-6.4) — ở test offline (engine), có bằng chứng là đủ căn
+// cứ áp dụng quyết định thiếu món.
+test('đối tác phản hồi kèm ảnh: đánh giá lại bằng chứng, áp dụng quyết định', async () => {
   const { repos, service } = makeWorld();
   const row = await service.createCase({ text: 'Đơn thiếu 1 phần cơm gà', orderId: 'ORD-1', customerId: 'u1' });
   assert.equal(row.status, 'awaiting_partner');
@@ -98,11 +101,11 @@ test('đối tác phản hồi kèm ảnh: chuyển admin, chưa hoàn tiền', 
   const after = await service.partnerRespond({
     caseId: row.caseId, text: 'Quán đã đóng đủ 2 phần, có ảnh cân và ảnh giao', evidenceUrls: ['https://x/q1.jpg'],
   });
-  assert.equal(after.status, 'escalated');
-  assert.equal(repos.db.wallets['user:u1'], 0);
+  assert.equal(after.status, 'resolved');
+  assert.equal(repos.db.wallets['user:u1'], 45000);
   assert.ok(repos.db.events.some((e) => e.type === 'partner_responded'));
 
-  // quá hạn cũng không tự áp dụng nữa vì case đã chuyển admin
+  // case đã đóng nên tick không xử lý lại
   const tick = await service.tick();
   assert.equal(tick.expired.length, 0);
 });
