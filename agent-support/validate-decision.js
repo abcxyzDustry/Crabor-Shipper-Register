@@ -74,9 +74,12 @@ function validateDecision(raw, ctx) {
   }
 
   const rawRoute = raw && raw.refund && ROUTES.includes(raw.refund.route) ? raw.refund.route : null;
-  let route = rawRoute || fallback.refund.route;
+  // Route hoàn do bộ luật nội bộ chốt theo phương thức thanh toán của đơn
+  // (ví -> wallet, BNPL -> bnpl, còn lại -> original_method) — agent chọn
+  // route sai như "original_method" cho đơn ví sẽ làm tiền không về ví khách.
+  let route = fallback.refund.route;
   if (refundAmount === 0) route = 'none';
-  if (refundAmount > 0 && route === 'none') route = fallback.refund.route === 'none' ? 'original_method' : fallback.refund.route;
+  else if (route === 'none') route = (rawRoute && rawRoute !== 'none') ? rawRoute : 'original_method';
 
   d.refund = {
     ...fallback.refund,

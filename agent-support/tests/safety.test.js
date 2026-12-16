@@ -278,6 +278,14 @@ test('validate: khóa COD bị bỏ khi thiếu bằng chứng', () => {
   assert.deepEqual(d.customerPenalty, { action: 'none', days: 0 });
 });
 
+test('validate: agent chọn route hoàn sai cho đơn ví vẫn bị chốt về wallet', () => {
+  const d = validateDecision(
+    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'original_method' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'warning' }, citations: ['DT-3.3'], autoApply: true, customerMessage: 'x' },
+    { fallback: fakeFallback(), module: 'food', config: baseConfig, hasEvidence: true, withinWindow: true, orderCap: 130000 },
+  );
+  assert.equal(d.refund.route, 'wallet');
+});
+
 // ── 7. Bridge đính ảnh bằng chứng qua file_urls ──────────────────
 test('askAgent với fileSources: upload ảnh lên Base44 rồi gửi kèm file_urls', async () => {
   const seen = [];
