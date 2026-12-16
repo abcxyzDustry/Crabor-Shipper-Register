@@ -2632,7 +2632,7 @@ async function loadTable(type, page) {
           <td><span class="badge b-${p.status}">${statusText(p.status)}</span></td>
           <td style="font-family:var(--font-mono);color:var(--muted)">${fmtDate(registeredAt)}</td>
           <td><div style="display:flex;gap:6px;"><button class="act-btn" onclick="viewRecord('${p._id}','${typeKey}')">Xem</button>
-          <button class="act-btn" onclick="viewPartnerOrders('${p._id}','${escJs(p.bizName||p.fullName||'')}')" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button>
+          <button class="act-btn" onclick="viewPartnerOrders('${p._id}','${escJs(p.bizName||p.fullName||'')}')" title="Xem lịch sử đơn hàng">📦 Đơn hàng</button><button class="act-btn" onclick="viewIncomeStatement('${p._id}','${typeKey}')" title="Chứng từ thu nhập theo tháng + gửi mail đối tác" style="background:rgba(58,170,92,.15);color:#3aaa5c;border:1px solid rgba(58,170,92,.3)">💰 Chứng từ thu nhập</button>
           ${p.status==='pending'?`<button class="act-btn approve" onclick="quickStatus('${p._id}','${typeKey}','approved')">✓ Duyệt</button>
           <button class="act-btn reject" onclick="quickStatus('${p._id}','${typeKey}','rejected')">✗ Từ chối</button>`:''}
           ${(p.walletBalance||0)>0?`<button class="act-btn" onclick="clearBalance('partner','${p._id}','${typeKey}')" title="Số dư: ${fmtMoney(p.walletBalance)}">💱 Xoá ${fmtMoney(p.walletBalance)}</button>`:''}
@@ -3491,6 +3491,94 @@ async function viewContract(type, id) {
 }
 // Xuất PDF hợp đồng: server sinh file và trả về để tải xuống.
 // Cách cũ (window.open + in) không chạy trong app admin Electron vì app chặn popup.
+// ── Chứng từ thu nhập đối tác: bảng kê tháng (đơn, khấu trừ, thực nhận) + gửi mail ──
+let _incPartnerId = '', _incModule = '', _incMonth = '';
+async function viewIncomeStatement(id, module) {
+  _incPartnerId = id; _incModule = module || '';
+  const now = new Date();
+  _incMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  document.getElementById('modalTitle').textContent = '💰 Chứng từ thu nhập đối tác';
+  const body = document.getElementById('modalBody');
+  const _box = document.querySelector('#overlay .modal');
+  const _foot = document.querySelector('#overlay .modal-foot');
+  if (_box) _box.style.width = 'min(940px, 96vw)';
+  if (_foot) _foot.style.display = 'none';
+  body.innerHTML = '<div style="text-align:center;padding:30px;color:var(--muted)">⏳ Đang lập bảng chứng từ thu nhập...</div>';
+  document.getElementById('overlay').classList.add('show');
+  await loadIncomeStatement();
+}
+async function loadIncomeStatement() {
+  const body = document.getElementById('modalBody');
+  try {
+    const r = await apiFetch(`/api/admin/partners/${_incPartnerId}/income-statement?module=${encodeURIComponent(_incModule)}&month=${encodeURIComponent(_incMonth)}`);
+    if (!r.success) throw new Error(r.message || 'Không tải được chứng từ');
+    const d = r.data;
+    const money = (v) => fmtMoney(v || 0);
+    const rowsHtml = d.rows.length ? d.rows.map((x, i) => `<tr><td style="text-align:center">${i + 1}</td><td style="white-space:nowrap">${esc(x.date)}</td><td style="font-family:var(--font-mono)">${esc(x.orderId)}</td><td>${esc(x.source)}</td><td style="text-align:right">${money(x.gross)}</td><td style="text-align:right;color:#e74c3c">−${money(x.deducted)}</td><td style="text-align:right;font-weight:800">${money(x.net)}</td></tr>`).join('')
+      : '<tr><td colspan="7" style="text-align:center;padding:18px;color:var(--muted)">Chưa có thu nhập đã duyệt trong tháng này</td></tr>';
+    body.innerHTML = `
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+        <label style="font-weight:800">Tháng</label>
+        <input type="month" id="incMonth" value="${esc(_incMonth)}" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg3);color:var(--cream)" onchange="_incMonth=this.value;loadIncomeStatement()">
+        <span style="color:var(--muted);font-size:.82rem">Số dư ví hiện tại: <b style="color:var(--cream)">${money(d.partner.walletBalance)}</b></span>
+      </div>
+      <div style="background:#fff;color:#141414;border:1px solid #bbb;padding:34px 38px;line-height:1.65;font-family:'Times New Roman',Georgia,serif;font-size:14px;max-height:52vh;overflow:auto">
+        <div style="display:flex;justify-content:space-between;gap:24px;margin-bottom:16px">
+          <div style="flex:1;text-align:center">
+            <div style="font-weight:700;font-size:.92rem;line-height:1.5">CÔNG TY TNHH GIẢI PHÁP<br>CÔNG NGHỆ CRABOR</div>
+            <div style="border-top:2px solid #141414;width:82%;margin:6px auto 0"></div>
+          </div>
+          <div style="flex:1.1;text-align:center">
+            <div style="font-weight:700;font-size:.92rem">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
+            <div style="font-weight:700">Độc lập - Tự do - Hạnh phúc</div>
+            <div style="border-top:2px solid #141414;width:82%;margin:6px auto 0"></div>
+          </div>
+        </div>
+        <div style="text-align:center;font-weight:700;font-size:1.08rem;letter-spacing:.02em">CHỨNG TỪ THU NHẬP CỦA ĐỐI TÁC</div>
+        <div style="text-align:center;margin:4px 0 14px">${esc(d.monthLabel)}</div>
+        <p style="margin:4px 0">Kính gửi quý đối tác <b>${esc(d.partner.name || '—')}</b>,</p>
+        <p style="margin:4px 0;text-align:justify">Đây là bảng chứng từ thống kê thu nhập ${esc(d.monthLabel)} của quý đối tác trên nền tảng CRABOR, bao gồm từng đơn hàng, số tiền khấu trừ và số tiền thực nhận:</p>
+        <div style="overflow-x:auto;margin-top:12px">
+        <table style="width:100%;border-collapse:collapse;font-size:.85rem">
+          <thead><tr>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0">STT</th>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0">Ngày</th>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0">Mã đơn</th>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0">Nguồn tiền</th>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0;text-align:right">Doanh thu</th>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0;text-align:right">Khấu trừ</th>
+            <th style="border:1px solid #999;padding:6px 8px;background:#f0f0f0;text-align:right">Thực nhận</th>
+          </tr></thead>
+          <tbody>${rowsHtml}
+          <tr style="font-weight:700;background:#f7f7f7">
+            <td colspan="4" style="border:1px solid #999;padding:8px;text-align:right">TỔNG CỘNG (${d.totals.count} đơn)</td>
+            <td style="border:1px solid #999;padding:8px;text-align:right">${money(d.totals.gross)}</td>
+            <td style="border:1px solid #999;padding:8px;text-align:right;color:#c0392b">−${money(d.totals.deducted)}</td>
+            <td style="border:1px solid #999;padding:8px;text-align:right">${money(d.totals.net)}</td>
+          </tr></tbody>
+        </table>
+        </div>
+        <p style="margin:12px 0 0;font-size:.85rem;color:#444">Các khoản thực nhận trên đã được cộng vào ví CRABOR của quý đối tác. Nếu có thắc mắc về số liệu, vui lòng liên hệ support@crabor.asia.</p>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:14px">
+        <button class="modal-save" style="flex:1;background:linear-gradient(135deg,#27ae60,#1e8a4d)" onclick="sendIncomeStatement(this)">📨 Gửi mail chứng từ cho đối tác</button>
+        <button class="modal-cancel" onclick="closeModal()">Đóng</button>
+      </div>`;
+  } catch (e) {
+    body.innerHTML = `<div style="color:var(--coral);text-align:center;padding:20px">❌ ${esc(e.message)}</div>`;
+  }
+}
+async function sendIncomeStatement(btn) {
+  const old = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Đang gửi...'; }
+  try {
+    const r = await apiFetch(`/api/admin/partners/${_incPartnerId}/income-statement/send`, 'POST', { module: _incModule, month: _incMonth });
+    if (r.success) showNotif('📨 Đã gửi chứng từ', `Đã gửi tới ${r.to} (${r.count} đơn, thực nhận ${fmtMoney(r.totalNet)})`, 'green');
+    else showNotif('❌ Lỗi gửi mail', r.message || 'Không gửi được', 'coral');
+  } catch (e) { showNotif('❌ Lỗi gửi mail', e.message, 'coral'); }
+  finally { if (btn) { btn.disabled = false; btn.innerHTML = old; } }
+}
+
 async function exportContractPdf(btn) {
   if (!_contractType || !_contractId) return;
   const oldHtml = btn ? btn.innerHTML : '';

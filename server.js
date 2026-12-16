@@ -8041,6 +8041,29 @@ async function createBNPLInvoicesForMonth(billingMonth){
 }
 // Chạy mỗi ngày 01:05 để chốt bill tháng trước
 try{ cron.schedule("5 1 1 * *", async()=>{ const prev=new Date(); prev.setMonth(prev.getMonth()-1); const m=getBillingMonth(prev); await createBNPLInvoicesForMonth(m); }, {timezone:"Asia/Ho_Chi_Minh"}); }catch(e){}
+// Chứng từ thu nhập đối tác: ngày 01 hằng tháng 08:00 gửi bảng kê tháng trước
+// cho mọi đối tác có thu nhập đã duyệt trong tháng. Lỗi từng đối tác chỉ log.
+try{ cron.schedule("0 8 1 * *", async () => {
+  try {
+    const prev = new Date(); prev.setMonth(prev.getMonth() - 1);
+    const mstr = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+    let sent = 0, skipped = 0;
+    for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
+      if (!M) continue;
+      const docs = await M.find({ email: { $exists: true, $ne: null } }).select('_id bizName fullName email').lean().catch(() => []);
+      for (const p of docs) {
+        try {
+          if (!MailTpl.isValidEmail(p.email)) { skipped++; continue; }
+          const st = await buildIncomeStatement(p, mstr);
+          if (!st.rows.length) { skipped++; continue; }
+          await deliverMail(MailTpl.incomeStatementEmail({ to: p.email, name: st.partner.name, monthLabel: st.monthLabel, rows: st.rows, totals: st.totals }));
+          sent++;
+        } catch (e) { console.error('[IncomeStmt cron]', p.email, e.message); }
+      }
+    }
+    console.log(`[IncomeStmt] Chốt ${mstr}: đã gửi ${sent} đối tác, bỏ qua ${skipped}`);
+  } catch (e) { console.error('[IncomeStmt cron]', e.message); }
+}, { timezone: "Asia/Ho_Chi_Minh" }); }catch(e){}
 // BNPL: moi 6 thang (ngay 1 thang 1,7 luc 02:00) xet tang han muc 1 cap neu tra dung han tot
 try{
   cron.schedule("0 2 1 1,7 *", async () => {
@@ -12355,6 +12378,29 @@ app.get("/api/partner/contract-documents", async (req, res) => {
   }
 });
 
+// GET /api/admin/partners/:id/income-statement — Chứng từ thu nhập theo tháng
+// của một đối tác (bảng kê từng đơn: doanh thu, khấu trừ, thực nhận, nguồn tiền)
+app.get("/api/admin/partners/:id/income-statement", adminAuth, async (req, res) => {
+  try {
+    const partner = await findPartnerByIdAny(req.params.id, String(req.query.module || ''));
+    if (!partner) return res.status(404).json({ success: false, message: 'Không tìm thấy đối tác' });
+    const data = await buildIncomeStatement(partner, String(req.query.month || ''));
+    res.json({ success: true, data });
+  } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
+});
+
+// POST /api/admin/partners/:id/income-statement/send — Gửi chứng từ thu nhập theo email
+app.post("/api/admin/partners/:id/income-statement/send", adminAuth, async (req, res) => {
+  try {
+    const partner = await findPartnerByIdAny(req.params.id, String(req.body?.module || req.query.module || ''));
+    if (!partner) return res.status(404).json({ success: false, message: 'Không tìm thấy đối tác' });
+    const r = await sendIncomeStatementMail(partner, String(req.body?.month || req.query.month || ''));
+    if (!r.mailed) return res.status(400).json({ success: false, message: 'Đối tác chưa có email hợp lệ để gửi chứng từ' });
+    console.log(`[IncomeStmt] Đã gửi chứng từ ${r.statement.month} cho ${r.to} (${r.statement.totals.count} đơn)`);
+    res.json({ success: true, mailed: true, to: r.to, month: r.statement.month, count: r.statement.totals.count, totalNet: r.statement.totals.net });
+  } catch(err) { console.error('[IncomeStmt] gửi mail lỗi:', err.message); res.status(500).json({ success:false, message: publicError(err) }); }
+});
+
 // POST /api/shipper/terms-accept — Shipper đồng ý Điều khoản & Chính sách hợp đồng
 app.post("/api/shipper/terms-accept", async (req, res) => {
   try {
@@ -12561,6 +12607,98 @@ function buildSignedDocuments(doc) {
     if (!seen.has(key) && v && v !== 'pending_upload') out.push({ key, label: SIGNED_DOC_LABELS[key] || key, url: v });
   }
   return out;
+}
+
+// ── CHỨNG TỪ THU NHẬP ĐỐI TÁC ────────────────────────────────────────────────
+// Nguồn dữ liệu: sổ WalletTx (các khoản đã cộng vào ví đối tác) theo từng
+// đơn. Doanh thu đơn lấy từ chính đơn trong DB; khấu trừ = doanh thu −
+// thực nhận. Tháng mặc định là tháng hiện tại, định dạng tham số YYYY-MM.
+async function findPartnerByIdAny(id, module) {
+  const prefer = module ? getPartnerModel(module) : null;
+  if (prefer) {
+    const d = await prefer.findById(id).catch(() => null);
+    if (d) return d;
+  }
+  for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
+    if (!M || M === prefer) continue;
+    const d = await M.findById(id).catch(() => null);
+    if (d) return d;
+  }
+  return null;
+}
+
+async function buildIncomeStatement(partnerDoc, monthStr) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(monthStr || ''));
+  const now = new Date();
+  const y = m ? Number(m[1]) : now.getFullYear();
+  const mo = m ? Math.min(11, Math.max(0, Number(m[2]) - 1)) : now.getMonth();
+  const start = new Date(y, mo, 1);
+  const end = new Date(y, mo + 1, 1);
+  const month = `${y}-${String(mo + 1).padStart(2, '0')}`;
+  const monthLabel = `tháng ${mo + 1}/${y}`;
+
+  // Nguồn chứng từ: sổ WalletTx (mọi khoản cộng ví đối tác đều ghi ở đây qua
+  // creditWalletDirect) + tra đơn gốc để tính doanh thu/khấu trừ.
+  const qs = await WalletTx.find({
+    ownerId: partnerDoc._id, ownerType: 'partner', type: 'credit',
+    createdAt: { $gte: start, $lt: end },
+  }).sort({ createdAt: 1 }).lean();
+
+  const SOURCE_LABELS = { payos: 'PayOS', sepay: 'SePay', wallet: 'Ví CRABOR', cash: 'Tiền mặt (COD)', cod: 'Tiền mặt (COD)', bnpl: 'Ví trả sau', momo: 'MoMo', bank: 'Chuyển khoản' };
+  const rows = [];
+  const orderCache = new Map();
+  let totGross = 0, totDeducted = 0, totNet = 0;
+  for (const q of qs) {
+    const oid = String(q.ref || '');
+    if (!orderCache.has(oid)) {
+      let info = null;
+      for (const MN of ['Order', 'LaundryOrder', 'CleaningOrder']) {
+        const M = mongoose.models[MN];
+        if (!M) continue;
+        const o = await M.findOne({ orderId: oid }).select('total finalTotal estimatedTotal price shipFee discount paymentMethod module serviceType').lean().catch(() => null);
+        if (o) {
+          const isCleaning = !!(o.module === 'cleaning' || o.serviceType);
+          const isLaundry = !isCleaning && (o.module === 'laundry' || o.estimatedTotal != null);
+          const gross = isCleaning ? (Number(o.price) || 0)
+            : isLaundry ? Math.max(0, (o.finalTotal ?? o.estimatedTotal ?? 0) - (o.shipFee || 0) + (o.discount || 0))
+            : (Number(o.total) || 0);
+          info = { gross, paymentMethod: o.paymentMethod || '' };
+          break;
+        }
+      }
+      orderCache.set(oid, info);
+    }
+    const info = orderCache.get(oid);
+    const net = Number(q.amount) || 0;
+    const gross = (info && info.gross >= net) ? info.gross : net;
+    const deducted = Math.max(0, gross - net);
+    rows.push({
+      date: q.createdAt ? new Date(q.createdAt).toLocaleDateString('vi-VN') : '',
+      orderId: oid,
+      source: SOURCE_LABELS[String((info && info.paymentMethod) || '').toLowerCase()] || ((info && info.paymentMethod) || 'CRABOR'),
+      gross, deducted, net,
+    });
+    totGross += gross; totDeducted += deducted; totNet += net;
+  }
+  return {
+    partner: {
+      _id: partnerDoc._id,
+      bizName: partnerDoc.bizName || '', fullName: partnerDoc.fullName || '',
+      name: partnerDoc.bizName || partnerDoc.fullName || '',
+      email: partnerDoc.email || '', phone: partnerDoc.phone || '',
+      walletBalance: partnerDoc.walletBalance || 0,
+    },
+    month, monthLabel, rows,
+    totals: { gross: totGross, deducted: totDeducted, net: totNet, count: rows.length },
+  };
+}
+
+async function sendIncomeStatementMail(partnerDoc, monthStr) {
+  const st = await buildIncomeStatement(partnerDoc, monthStr);
+  const to = String(partnerDoc.email || '').trim();
+  if (!MailTpl.isValidEmail(to)) return { mailed: false, reason: 'no-email', statement: st };
+  await deliverMail(MailTpl.incomeStatementEmail({ to, name: st.partner.name, monthLabel: st.monthLabel, rows: st.rows, totals: st.totals }));
+  return { mailed: true, to, statement: st };
 }
 
 // Tải + điền sẵn FULL hợp đồng đã ký (dùng chung cho xem JSON và xuất PDF):
