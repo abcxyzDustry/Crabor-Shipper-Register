@@ -11,13 +11,72 @@
  */
 
 const { classify } = require('./classify');
-const { decide, addWorkingDays } = require('./engine');
+const { decide, addWorkingDays, orderValues } = require('./engine');
 const { ISSUE_LABELS } = require('./policy-book');
+const { createAgentDecider } = require('./agent-bridge');
+const { validateDecision } = require('./validate-decision');
 
 const TERMINAL = ['resolved', 'rejected', 'closed'];
 const OPEN_STATUSES = ['awaiting_partner', 'auto_applied', 'pending_approval', 'escalated'];
 
-function createService({ repos, config, clock = () => new Date(), logger = console }) {
+function createService({ repos, config, clock = () => new Date(), logger = console, fetchImpl = null, agentDecider = null }) {
+  // Bộ quyết định: Superagent (Claude) là chính; bộ luật nội bộ dựng khung an toàn
+  // và là phương án dự phòng khi không gọi được agent.
+  const askAgent = agentDecider || createAgentDecider({ config, fetchImpl, logger });
+
+  /**
+   * Ra quyết định cho một hồ sơ.
+   * 1. Bộ luật nội bộ dựng khung: giá trị đơn, hạn khiếu nại, trần tiền, mức mặc định.
+   * 2. Agent đọc hồ sơ + điều khoản rồi tự luận quyết định.
+   * 3. validate-decision kẹp lại theo luật, trả quyết định cuối.
+   */
+  async function resolveDecision(ctx) {
+    const fallback = decide({
+      order: ctx.order || {},
+      party: ctx.party ? ctx.party.doc : null,
+      classification: ctx.cls,
+      complaint: ctx.complaint,
+      config,
+      repeatCount: ctx.repeatCount || 0,
+      now: ctx.at,
+    });
+    fallback.by = 'engine';
+
+    if (!config.useAgentDecider) return { decision: fallback, agentError: null, agentMs: 0 };
+
+    const out = await askAgent({
+      order: ctx.order || {},
+      module: ctx.module,
+      text: ctx.complaint.text,
+      cls: ctx.cls,
+      party: ctx.party,
+      repeatCount: ctx.repeatCount || 0,
+      hasEvidence: ctx.complaint.hasEvidence,
+      evidenceUrls: ctx.complaint.evidenceUrls,
+      claimedItemValue: ctx.complaint.claimedItemValue,
+      orderValues: orderValues(ctx.order || {}),
+      workingDaysOld: fallback.workingDaysOld,
+    });
+
+    if (!out || !out.decision) {
+      if (!config.agent.fallbackToEngine) {
+        throw new HttpError(503, 'Bộ phận xử lý khiếu nại đang bận, vui lòng thử lại sau ít phút');
+      }
+      const err = (out && out.error) || 'không có quyết định';
+      return { decision: { ...fallback, by: 'engine', agentError: err }, agentError: err, agentMs: (out && out.ms) || 0 };
+    }
+
+    const final = validateDecision(out.decision, {
+      fallback,
+      module: ctx.module,
+      config,
+      hasEvidence: ctx.complaint.hasEvidence,
+      withinWindow: fallback.withinWindow,
+      workingDaysOld: fallback.workingDaysOld,
+      orderCap: orderValues(ctx.order || {}).total,
+    });
+    return { decision: final, agentError: null, agentMs: out.ms };
+  }
   const now = () => clock();
 
   // ── 1. TẠO CASE ────────────────────────────────────────────
@@ -65,19 +124,19 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       ? await repos.countRecentCases({ ownerId: party.doc._id, since })
       : 0;
 
-    const decision = decide({
+    const { decision, agentError, agentMs } = await resolveDecision({
       order: order || {},
-      party: party ? party.doc : null,
-      classification: cls,
+      module,
+      party,
+      cls,
       complaint: {
         text,
         hasEvidence: cls.hasEvidence,
         evidenceUrls: input.evidenceUrls || [],
         claimedItemValue: input.claimedItemValue,
       },
-      config,
       repeatCount,
-      now: at,
+      at,
     });
 
     const caseId = 'CASE-' + at.getTime().toString(36).toUpperCase()
@@ -122,6 +181,11 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         withinWindow: decision.withinWindow,
         workingDaysOld: decision.workingDaysOld,
         autoApply: decision.autoApply,
+        by: decision.by || 'engine',
+        reasoning: decision.reasoning || '',
+        guardNotes: decision.guardNotes || [],
+        agentMs: agentMs || 0,
+        agentError: agentError || null,
       },
       status,
       refund: { amount: decision.refund.amount, route: decision.refund.route, status: decision.refund.amount > 0 ? 'pending' : 'none' },
@@ -143,8 +207,17 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     });
     await repos.addEvent({
       caseId, type: 'decided', actor: 'agent',
-      message: `Đề xuất: ${decision.liableParty} chịu trách nhiệm, hoàn ${decision.refund.amount}đ, ${decision.penalty.label}`,
-      meta: { flags: decision.flags, citations: decision.citations.map((c) => c.id) }, at,
+      message: `${decision.by === 'agent' ? 'Agent quyết định' : 'Bộ luật nội bộ quyết định (dự phòng)'}: `
+        + `${decision.liableParty} chịu trách nhiệm, hoàn ${decision.refund.amount}đ, ${decision.penalty.label}`
+        + (decision.reasoning ? ` | ${decision.reasoning.slice(0, 300)}` : ''),
+      meta: {
+        by: decision.by || 'engine',
+        flags: decision.flags,
+        guardNotes: decision.guardNotes || [],
+        citations: decision.citations.map((c) => c.id),
+        agentError: agentError || undefined,
+        agentMs: agentMs || undefined,
+      }, at,
     });
 
     // Ticket gương để admin thấy trong màn hình hỗ trợ cũ
@@ -536,7 +609,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     await repos.addEvent({ caseId: row.caseId, type: 'notified', actor: 'agent', message: 'Đã gửi kết quả cho khách và đối tác', at });
   }
 
-  return { createCase, applyDecision, partnerRespond, adminDecide, tick };
+  return { resolveDecision, createCase, applyDecision, partnerRespond, adminDecide, tick };
 }
 
 const PENALTY_LABEL_VI = {

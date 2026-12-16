@@ -39,6 +39,8 @@ test('cài đặt: nạp module, đăng ký model và route', { skip: mongoose ?
 
   const out = install(app, null, deps);
   assert.ok(out && out.service && out.repos);
+  assert.equal(typeof out.handleOrderComplaint, 'function');
+  assert.equal(typeof app.locals.supportAgent.handleOrderComplaint, 'function');
 
   // Model của agent đã đăng ký
   for (const name of ['SupportCase', 'SupportCaseEvent', 'SupportRefund', 'PartnerDeduction']) {

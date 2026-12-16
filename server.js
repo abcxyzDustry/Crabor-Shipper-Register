@@ -6134,138 +6134,80 @@ app.post("/api/support/order", async (req, res) => {
       priority: /mất|hỏng|thiu|kém|không|giao sai|muộn|còn|thiếu/i.test(text) ? "urgent" : "high",
     });
 
-    // 2) Coco AI phân tích + PHÁN QUYẾT có cấu trúc (điều khiển auto xử lý bên dưới)
-    let aiReply = "";
-    let verdict = { partner: false, shipper: false, severity: 'low', summary: '' };
+    // 2) Support Agent (Superagent/Claude) đọc hồ sơ và quyết định theo điều khoản.
+    //    Coco AI (Groq) KHÔNG còn phán quyết khiếu nại, chỉ làm chatbot.
+    let agentOut = null;
+    let agentError = null;
     try {
-      const { cocoThink } = require("./coco-brain");
-      const prompt = `Khách hàng gửi hỗ trợ về đơn hàng (danh mục: ${categoryLabel}).\nNội dung: "${text}"\n\nTrả lời 2 phần:\nPHAN_QUYET_JSON: {"partner": true/false (có phàn nàn về QUÁN/đối tác: chất lượng kém, đồ thiu, sai món, ít đồ...), "shipper": true/false (có phàn nàn về SHIPPER/tài xế: thái độ, giao chậm, giao sai, mất đồ...), "severity": "low|medium|high" (mức độ nghiêm trọng), "summary": "1 câu tóm tắt"}\nTRA_LOI_KHACH: 3-5 câu tiếng Việt: đánh giá khiếu nại + đề xuất hướng xử lý. Nếu không phải khiếu nại ai thì xác nhận đã ghi nhận.`;
-      const r = await cocoThink([{ role: "user", content: prompt }], {
-        task: "complaint", backend: "cloudflare", temperature: 0.3, maxTokens: 550,
+      const agent = req.app.locals.supportAgent;
+      if (!agent) throw new Error('Support Agent chưa được nạp');
+      agentOut = await agent.handleOrderComplaint({
+        orderId: resolvedOrderId,
+        text,
+        customerId: req.session.userId,
+        evidenceUrls: Array.isArray(req.body && req.body.evidenceUrls) ? req.body.evidenceUrls : [],
+        claimedItemValue: req.body && req.body.claimedItemValue,
+        source: 'app',
       });
-      const full = (r && r.text) ? String(r.text).trim() : "";
-      const jm = full.match(/\{[\s\S]*?"partner"[\s\S]*?\}/);
-      if (jm) {
-        try {
-          const v = JSON.parse(jm[0]);
-          verdict.partner = !!v.partner;
-          verdict.shipper = !!v.shipper;
-          if (['low','medium','high'].includes(v.severity)) verdict.severity = v.severity;
-          if (v.summary) verdict.summary = String(v.summary).slice(0, 200);
-        } catch (_) {}
-      }
-      const replyPart = full.split(/TRA_LOI_KHACH\s*:/i)[1] || full.replace(/PHAN_QUYET_JSON\s*:[\s\S]*?(?=TRA_LOI_KHACH|$)/i, '');
-      aiReply = replyPart.trim();
-    } catch (e) { console.warn("[Support Order] cocoThink:", e.message); }
-    if (!aiReply) aiReply = `Coco đã ghi nhận hỗ trợ thuộc danh mục "${categoryLabel}". Đội ngũ CRABOR sẽ phản hồi trong 1-2 giờ.`;
-
-    // 3) Xác định đối tượng bị khiếu nại: verdict của Coco là chính, regex là fallback
-    const textLower = text.toLowerCase();
-    const COMPLAINT_PARTNER_RE = /quán|nhà hàng|tiệm|partner|chất lượng|thiu|hỏng|sai món|ít đồ|đồ nguội|khai vị|giá chênh|không ngon|dở/;
-    const COMPLAINT_SHIPPER_RE = /shipper|tài xế|giao chậm|giao sai|mất đồ|làm rơi|thái độ|quẳng|vứt|nói khó|điện thoại không nghe/;
-    const complaintPartner = verdict.partner || COMPLAINT_PARTNER_RE.test(textLower);
-    const complaintShipper = verdict.shipper || COMPLAINT_SHIPPER_RE.test(textLower);
-    const warnings = [];
-    const cleanCode = (s) => String(s || "").replace(/[^\w@.\-]/g, "").trim();
-
-    // ── Tìm partner mọi module (đồ ăn / giặt là / giúp việc / china shop) ──
-    const PARTNER_MODELS = [
-      { model: FoodPartner, label: 'Nhà hàng' },
-      ...(typeof GiatLa !== 'undefined' ? [{ model: GiatLa, label: 'Giặt là' }] : []),
-      ...(typeof GiupViec !== 'undefined' ? [{ model: GiupViec, label: 'Giúp việc' }] : []),
-      ...(typeof ChinaShop !== 'undefined' ? [{ model: ChinaShop, label: 'China Shop' }] : []),
-    ].filter(x => x.model);
-    async function findPartnerAny(idOrCode, phone) {
-      for (const { model } of PARTNER_MODELS) {
-        try {
-          let p = null;
-          if (idOrCode && mongoose.isValidObjectId(idOrCode)) p = await model.findById(idOrCode).lean();
-          if (!p && idOrCode) {
-            const c = new RegExp(`^${escRe(cleanCode(idOrCode))}$`, 'i');
-            p = await model.findOne({ $or: [{ registerId: c }, { phone: c }] }).lean();
-          }
-          if (!p && phone) p = await model.findOne({ phone: String(phone).trim() }).lean();
-          if (p) return p;
-        } catch (_) {}
-      }
-      return null;
-    }
-
-    // ── Cảnh cáo PARTNER (mọi module) ──
-    if (complaintPartner) {
-      let partnerTarget = null;
-      if (orderRef?.partnerId) {
-        try { partnerTarget = await findPartnerAny(String(orderRef.partnerId)); } catch (_) {}
-      }
-      // Có đơn đã xác minh chủ sở hữu thì đối tượng bị cảnh cáo CHỈ lấy từ đơn;
-      // mã do client gửi chỉ dùng khi không gắn đơn nào (khiếu nại chung).
-      if (!partnerTarget && partnerCode && !orderRef) partnerTarget = await findPartnerAny(partnerCode);
-      if (partnerTarget) {
-        await notifyUser("partner", partnerTarget._id, {
-          type: "warning",
-          title: "⚠️ Cảnh cáo chất lượng từ khách hàng",
-          body: `Đơn ${orderRef?.orderId || '#'} — ${text.slice(0, 200)}. Vui lòng kiểm tra quy trình & an toàn vệ sinh thực phẩm (CRABOR 24/7).`,
-          ref: orderRef?.orderId || "",
-          refModule: String(orderRef?.module || categoryLabel),
-        });
-        warnings.push({ target: "partner", name: partnerTarget.bizName || partnerTarget.fullName, code: partnerTarget.registerId, _id: partnerTarget._id });
-      } else {
-        warnings.push({ target: "partner", name: partnerCode || "đối tác (không tìm thấy mã)", code: partnerCode || "", unresolved: true });
-      }
-    }
-
-    // ── Cảnh cáo SHIPPER ──
-    if (complaintShipper) {
-      let shipperTarget = null;
-      if (orderRef?.shipperId) shipperTarget = await Shipper.findById(orderRef.shipperId).lean();
-      if (!shipperTarget && shipperCode && !orderRef) {
-        const c = new RegExp(`^${escRe(cleanCode(shipperCode))}$`, 'i');
-        shipperTarget = await Shipper.findOne({ $or: [{ registerId: c }, { phone: cleanCode(shipperCode) }] }).lean();
-      }
-      if (shipperTarget) {
-        await notifyUser("shipper", shipperTarget._id, {
-          type: "warning",
-          title: "⚠️ Cảnh cáo thái độ/trách nhiệm từ khách hàng",
-          body: `Đơn ${orderRef?.orderId || '#'} — ${text.slice(0, 200)}. Hãy tuân thủ quy trình giao hàng CRABOR.`,
-          ref: orderRef?.orderId || "",
-          refModule: String(orderRef?.module || categoryLabel),
-        });
-        warnings.push({ target: "shipper", name: shipperTarget.fullName || shipperTarget.registerId, code: shipperTarget.registerId, _id: shipperTarget._id });
-      } else {
-        warnings.push({ target: "shipper", name: shipperCode || "shipper (không tìm thấy mã)", code: shipperCode || "", unresolved: true });
-      }
+    } catch (e) {
+      agentError = e.message;
+      console.warn('[Support Order] support agent:', e.message);
     }
 
     req.io && req.io.to("admin").emit("newSupportTicket", {
       id: ticket._id, type: "order_issue", role: "customer", message: `[${categoryLabel}] ${text.slice(0, 80)}`, priority: ticket.priority,
     });
 
-    // 4) Coco AUTO XỬ LÝ ticket: lưu phán quyết + cảnh cáo, tự chuyển trạng thái
-    const reply = buildSupportAiReply(aiReply, warnings);
-    const autoNote = `Coco auto: ${verdict.summary || categoryLabel} (partner:${verdict.partner?'có':'không'}, shipper:${verdict.shipper?'có':'không'}, mức:${verdict.severity})`
-      + (warnings.length ? ` → đã cảnh cáo ${warnings.filter(w=>!w.unresolved).length}/${warnings.length}` : ' → không có khiếu nại cụ thể');
-    const autoStatus = warnings.some(w => !w.unresolved) ? "in_progress" : "resolved";
-    const autoPriority = verdict.severity === 'high' ? 'urgent' : ticket.priority;
-    await SupportTicket.findByIdAndUpdate(ticket._id, {
-      aiReply: reply, warnings,
-      status: autoStatus, priority: autoPriority, adminNote: autoNote,
-      ...(autoStatus === "resolved" ? { resolvedAt: new Date() } : {}),
-    }).catch(e => console.warn('[Support Order] auto-update:', e.message));
+    // Agent không phản hồi (lỗi/timeout): giữ ticket cho CS xử lý, không tự cảnh cáo ai
+    if (!agentOut) {
+      const fallbackReply = "CRABOR đã nhận khiếu nại của bạn. Bộ phận xử lý đang tiếp nhận và sẽ phản hồi trong thời gian sớm nhất.";
+      await SupportTicket.findByIdAndUpdate(ticket._id, {
+        status: "open", aiReply: fallbackReply,
+        adminNote: "Support Agent không phản hồi: " + String(agentError || "").slice(0, 200),
+      }).catch(e => console.warn('[Support Order] fallback-update:', e.message));
+      return res.json({
+        success: true, ticketId: ticket._id, aiReply: fallbackReply, warnings: [], autoStatus: "open",
+        message: "Đã gửi khiếu nại. CS 24/7 sẽ xử lý và phản hồi bạn.",
+      });
+    }
 
-    // Báo cho khách ngay trong app
+    const warnings = (agentOut.deduction && agentOut.deduction.amount > 0)
+      ? [{ target: agentOut.deduction.from === "shipper" ? "shipper" : "partner", amount: agentOut.deduction.amount }]
+      : [];
+    const reply = buildAgentReply(agentOut);
+    const autoStatus = ["resolved", "rejected", "closed"].includes(agentOut.status) ? "resolved" : "in_progress";
+
+    await SupportTicket.findByIdAndUpdate(ticket._id, {
+      aiReply: reply,
+      warnings,
+      status: autoStatus,
+      priority: agentOut.status === "escalated" ? "urgent" : ticket.priority,
+      adminNote: `Support Agent (${agentOut.decisionBy}): ${agentOut.issueType} → ${agentOut.status}`
+        + (agentOut.refund && agentOut.refund.amount ? ` | hoàn ${agentOut.refund.amount}đ (${agentOut.refund.status})` : "")
+        + (agentOut.deduction && agentOut.deduction.amount ? ` | khấu trừ ${agentOut.deduction.amount}đ từ ${agentOut.deduction.from}` : "")
+        + (agentOut.citations && agentOut.citations.length ? ` | ${agentOut.citations.map(c => c.ref).join(", ")}` : ""),
+      ...(autoStatus === "resolved" ? { resolvedAt: new Date() } : {}),
+    }).catch(e => console.warn('[Support Order] agent-update:', e.message));
+
     if (req.session?.userId) {
       await notifyUser('user', req.session.userId, {
-        type: 'support', title: warnings.length ? '⚖️ Coco đã xử lý khiếu nại' : '✅ Đã ghi nhận hỗ trợ',
-        body: (verdict.summary ? verdict.summary + '. ' : '') +
-          (warnings.length ? `Đã gửi cảnh cáo tới ${warnings.filter(w=>!w.unresolved).length} tài khoản liên quan.` : 'Cảm ơn phản hồi của bạn.'),
-        ref: orderRef?.orderId || String(ticket._id), refModule: 'support',
+        type: 'support',
+        title: autoStatus === "resolved" ? '⚖️ CRABOR đã xử lý khiếu nại' : '📩 CRABOR đã nhận khiếu nại',
+        body: String(agentOut.customerReply || "").slice(0, 400),
+        ref: resolvedOrderId || String(ticket._id), refModule: 'support',
       }).catch(() => {});
     }
 
     res.json({
-      success: true, ticketId: ticket._id, aiReply: reply, warnings,
+      success: true,
+      ticketId: ticket._id,
+      caseId: agentOut.caseId,
+      aiReply: reply,
+      warnings,
       autoStatus,
-      message: "Đã gửi hỗ trợ. " + (warnings.length ? `Coco đã tự gửi cảnh cáo tới ${warnings.filter(w=>!w.unresolved).length} tài khoản liên quan.` : "Coco đã ghi nhận, CS 24/7 sẽ theo dõi."),
+      decision: agentOut,
+      message: "Đã gửi hỗ trợ. "
+        + (autoStatus === "resolved" ? "CRABOR đã xử lý theo chính sách." : "CS 24/7 sẽ theo dõi hồ sơ này."),
     });
   } catch (err) {
     console.error("[Support Order]", err.message);
@@ -6273,6 +6215,26 @@ app.post("/api/support/order", async (req, res) => {
     res.status(500).json({ success: false, message: 'Loi server noi bo' });
   }
 });
+
+function buildAgentReply(out) {
+  const d = out || {};
+  const money = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
+  let s = `🦀 **CRABOR đã xử lý khiếu nại của bạn.**\n\n${d.customerReply || ""}\n\n`;
+  if (d.refund && d.refund.amount > 0) {
+    s += d.refund.status === "credited"
+      ? `💰 Đã hoàn ${money(d.refund.amount)} vào ví CRABOR của bạn.\n`
+      : `💰 Đã lập lệnh hoàn ${money(d.refund.amount)} về phương thức thanh toán ban đầu (5 đến 10 ngày làm việc).\n`;
+  }
+  if (d.citations && d.citations.length) {
+    s += `\n📄 Căn cứ: ${d.citations.map(c => `${c.ref} (${c.doc})`).join("; ")}.\n`;
+  }
+  if (d.status === "awaiting_partner") {
+    s += "\n⏳ CRABOR đang chờ đối tác gửi giải trình và bằng chứng trong 24 giờ theo Điều 6.4 Thỏa thuận hợp tác.\n";
+  } else if (d.status === "pending_approval" || d.status === "escalated") {
+    s += "\n👤 Hồ sơ đã chuyển bộ phận phụ trách xem xét trước khi áp dụng.\n";
+  }
+  return s;
+}
 
 function buildSupportAiReply(ai, warnings) {
   let s = `🦀 **Coco AI đã đọc hỗ trợ của bạn.**\n\n${ai || ""}\n\n`;

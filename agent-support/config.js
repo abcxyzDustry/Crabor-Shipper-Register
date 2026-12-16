@@ -53,6 +53,24 @@ const config = {
   // Đặt SUPPORT_WEEKEND_DAYS="0" nếu muốn tính cả Thứ Bảy là ngày làm việc.
   weekendDays: String(process.env.SUPPORT_WEEKEND_DAYS || '0,6')
     .split(',').map((x) => Number(String(x).trim())).filter((x) => Number.isInteger(x)),
+
+  // ── AI QUYẾT ĐỊNH ────────────────────────────────────────────────────
+  // 'agent'  : Superagent (Claude) đọc hồ sơ và ra quyết định; backend chỉ kiểm
+  //            tra chốt an toàn rồi thi hành. Đây là chế độ mặc định.
+  // 'engine' : bộ luật nội bộ quyết định (chạy offline/test hoặc dự phòng).
+  // Coco AI / Groq KHÔNG tham gia xử lý khiếu nại, chỉ làm chatbot.
+  decider: (process.env.SUPPORT_DECIDER || 'agent').toLowerCase(),
+  agent: {
+    // Ví dụ: https://api.base44.com/api/agents/6a46f596dfbda4d8cd8a1016
+    apiUrl: (process.env.SUPERAGENT_API_URL || '').replace(/\/+$/, ''),
+    apiKey: process.env.SUPERAGENT_API_KEY || '',
+    conversationId: process.env.SUPERAGENT_CONVERSATION_ID || 'default',
+    timeoutMs: num(process.env.SUPERAGENT_TIMEOUT_MS, 45000),
+    fallbackToEngine: process.env.SUPPORT_AGENT_FALLBACK !== '0',
+  },
 };
+
+// Chỉ gọi agent khi có đủ URL và khóa
+config.useAgentDecider = config.decider === 'agent' && !!config.agent.apiUrl && !!config.agent.apiKey;
 
 module.exports = config;

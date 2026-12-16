@@ -1,0 +1,209 @@
+'use strict';
+/**
+ * AGENT BRIDGE - đưa hồ sơ khiếu nại cho Superagent (Claude) quyết định.
+ *
+ * Luồng: server CRABOR -> API của Superagent -> câu trả lời JSON -> chốt an toàn
+ * (validate-decision.js) -> thi hành. Coco AI / Groq KHÔNG tham gia bước này,
+ * Coco chỉ còn là chatbot.
+ *
+ * Cấu hình (.env):
+ *   SUPERAGENT_API_URL=https://api.base44.com/api/agents/<agent_id>
+ *   SUPERAGENT_API_KEY=<khóa API của agent>
+ *   SUPERAGENT_CONVERSATION_ID=default
+ *   SUPERAGENT_TIMEOUT_MS=45000
+ */
+
+const { CLAUSES, ISSUES, ISSUE_LABELS } = require('./policy-book');
+
+const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
+
+// Điều khoản nền luôn đưa vào hồ sơ để agent có đủ căn cứ chung
+const BASE_CLAUSES = [
+  'DT-3.1', 'DT-3.2', 'DT-3.3', 'DT-3.4', 'DT-6.1', 'DT-6.2', 'DT-6.3', 'DT-6.4',
+  'DT-7.1', 'DT-7.2', 'DT-7.3', 'DT-9.1', 'DT-9.2', 'DT-9.3',
+  'PL-VII-1', 'PL-VIII-1', 'PL-VIII-2', 'PL-IX-1', 'PL-IX-2',
+];
+
+function clauseBlock(extraIds = []) {
+  const ids = [...new Set([...BASE_CLAUSES, ...extraIds])].filter((id) => CLAUSES[id]);
+  return ids.map((id) => `- ${id} | ${CLAUSES[id].doc}, ${CLAUSES[id].ref}: ${CLAUSES[id].text}`).join('\n');
+}
+
+function issueMenu(module) {
+  return Object.entries(ISSUES)
+    .filter(([, r]) => !module || r.module === module)
+    .map(([id, r]) => `- ${id}: ${ISSUE_LABELS[id] || id} (mức ${r.severity}, bên chịu mặc định ${r.liable})`)
+    .join('\n');
+}
+
+/** Dựng hồ sơ gửi agent. Tách riêng để test được nội dung. */
+function buildPrompt(ctx) {
+  const {
+    order = {}, module, text, cls = {}, party, config, repeatCount = 0,
+    hasEvidence, evidenceUrls = [], claimedItemValue = 0, orderValues = {}, workingDaysOld = 0,
+  } = ctx;
+
+  const rule = ISSUES[cls.issueType] || {};
+  const maxAuto = (config && config.autoRefundMax && config.autoRefundMax[module]) || 0;
+  const absMax = (config && config.absoluteMaxRefund) || 0;
+
+  const items = (order.items || []).map((i) => `${i.qty || 1} x ${i.name} (${fmt(i.price)})`).join('; ') || 'không có';
+
+  return [
+    'Bạn là bộ phận xử lý khiếu nại của CRABOR, nền tảng trung gian gồm đồ ăn, giặt là và dọn nhà.',
+    'Hãy đọc khiếu nại, dữ liệu đơn và các điều khoản dưới đây rồi ra quyết định. Chỉ dùng đúng các mã điều khoản được liệt kê.',
+    '',
+    '[KHIẾU NẠI CỦA KHÁCH]',
+    `Nội dung: "${text}"`,
+    `Có ảnh/bằng chứng: ${hasEvidence ? 'có' : 'không'}${evidenceUrls.length ? ' (' + evidenceUrls.length + ' tệp)' : ''}`,
+    `Giá trị đồ khách khai: ${claimedItemValue ? fmt(claimedItemValue) : 'không khai'}`,
+    '',
+    '[ĐƠN HÀNG]',
+    `Mã đơn: ${order.orderId || '(không có)'} | Dịch vụ: ${module}`,
+    `Hàng hóa: ${items}`,
+    `Tiền hàng: ${fmt(orderValues.goodsValue)} | Phí ship: ${fmt(orderValues.shipFee)} | Tổng khách trả: ${fmt(orderValues.total)}`,
+    `Thanh toán: ${order.paymentMethod || 'không rõ'} (${order.paymentStatus || 'không rõ'})`,
+    `Đặt lúc: ${order.createdAt || 'không rõ'} | Giao/hoàn tất: ${order.deliveredAt || order.completedAt || 'chưa'}`,
+    `Số ngày làm việc tính đến hôm nay: ${workingDaysOld}`,
+    `Đối tác: ${(party && (party.doc.bizName || party.doc.fullName)) || 'không xác định'}`,
+    `Shipper: ${order.shipperId ? 'có' : 'không có'}`,
+    `Số khiếu nại của bên này trong 30 ngày: ${repeatCount}`,
+    '',
+    '[PHÂN LOẠI SƠ BỘ CỦA HỆ THỐNG]',
+    `Gợi ý: ${cls.issueType || 'chưa rõ'} (${ISSUE_LABELS[cls.issueType] || ''}), độ tin cậy ${cls.confidence || 'thấp'}`,
+    `Từ khóa khớp: ${(cls.matches || []).join(', ') || 'không có'}`,
+    `Cờ leo thang: ${(cls.escalateReasons || []).join(', ') || 'không có'}`,
+    '',
+    `[DANH MỤC LOẠI KHIẾU NẠI HỢP LỆ cho dịch vụ ${module}]`,
+    issueMenu(module),
+    '',
+    '[ĐIỀU KHOẢN ĐƯỢC DÙNG]',
+    clauseBlock(rule.citations || []),
+    '',
+    '[CHỐT AN TOÀN BẮT BUỘC]',
+    `- Trần hoàn tiền tuyệt đối một hồ sơ: ${fmt(absMax)}. Ngưỡng tự động thi hành: ${fmt(maxAuto)}.`,
+    '- Vượt ngưỡng tự động vẫn được đề xuất, nhưng đặt "autoApply": false để admin duyệt.',
+    '- Không được nêu mức chiết khấu, mức nhận tiền nội bộ của đối tác cho khách.',
+    '- Không bịa điều khoản. Chỉ trích mã có trong danh sách trên.',
+    '- Thiếu căn cứ hoặc thiếu bằng chứng mà quy định yêu cầu bằng chứng: đặt "autoApply": false và nói rõ cần người xem.',
+    '- Mất tài sản, ngộ độc, đe dọa, vấn đề pháp lý: luôn "autoApply": false.',
+    '',
+    '[ĐỊNH DẠNG TRẢ VỀ] Chỉ trả về đúng một khối JSON, không thêm chữ nào khác:',
+    '{',
+    '  "issueType": "<một mã trong danh mục trên>",',
+    '  "liableParty": "partner" | "shipper" | "customer" | "none",',
+    '  "refund": { "amount": <số nguyên đồng>, "route": "wallet" | "original_method" | "none" },',
+    '  "deduction": { "amount": <số nguyên đồng>, "from": "partner" | "shipper" | "none" },',
+    '  "penalty": { "level": "none" | "reminder" | "warning" | "suspend_24h" | "suspend_review" },',
+    '  "citations": ["DT-3.3", "PL-VIII-1"],',
+    '  "autoApply": true | false,',
+    '  "customerMessage": "<3 đến 5 câu tiếng Việt gửi khách, nêu rõ căn cứ>",',
+    '  "reasoning": "<2 đến 3 câu vì sao chọn bên chịu trách nhiệm và mức xử lý>"',
+    '}',
+  ].join('\n');
+}
+
+/** Lấy object JSON đầu tiên trong câu trả lời của agent. */
+function parseDecision(text) {
+  if (!text) return null;
+  const s = String(text);
+  const fenced = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidates = [];
+  if (fenced) candidates.push(fenced[1]);
+  candidates.push(s);
+  for (const c of candidates) {
+    const start = c.indexOf('{');
+    if (start < 0) continue;
+    // quét cân bằng ngoặc để lấy đúng object
+    let depth = 0;
+    for (let i = start; i < c.length; i += 1) {
+      if (c[i] === '{') depth += 1;
+      else if (c[i] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          try { return JSON.parse(c.slice(start, i + 1)); } catch (_) { break; }
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/** Rút text từ nhiều kiểu phản hồi API khác nhau. */
+function extractText(payload) {
+  if (!payload) return '';
+  if (typeof payload === 'string') return payload;
+  const paths = [
+    payload.data && payload.data.message && payload.data.message.content,
+    payload.data && payload.data.message && payload.data.message.text,
+    payload.data && payload.data.reply,
+    payload.data && payload.data.content,
+    payload.data && payload.data.text,
+    payload.message && payload.message.content,
+    payload.message && payload.message.text,
+    payload.reply,
+    payload.content,
+    payload.text,
+    payload.answer,
+  ];
+  for (const p of paths) {
+    if (typeof p === 'string' && p.trim()) return p;
+  }
+  try { return JSON.stringify(payload); } catch (_) { return ''; }
+}
+
+async function askAgent({ prompt, config, fetchImpl, logger }) {
+  const agent = (config && config.agent) || {};
+  const doFetch = fetchImpl || (typeof fetch === 'function' ? fetch : null);
+  if (!doFetch) throw new Error('Môi trường không có fetch');
+  if (!agent.apiUrl || !agent.apiKey) throw new Error('Chưa cấu hình SUPERAGENT_API_URL / SUPERAGENT_API_KEY');
+
+  const url = `${agent.apiUrl}/conversations/${encodeURIComponent(agent.conversationId || 'default')}/messages`;
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), agent.timeoutMs || 45000) : null;
+  const started = Date.now();
+  try {
+    const res = await doFetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', api_key: agent.apiKey },
+      body: JSON.stringify({ message: prompt }),
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    const bodyText = await res.text();
+    let payload = null;
+    try { payload = JSON.parse(bodyText); } catch (_) { payload = bodyText; }
+    if (!res.ok) {
+      const err = new Error(`Superagent API ${res.status}: ${String(bodyText).slice(0, 300)}`);
+      err.status = res.status;
+      throw err;
+    }
+    return { text: extractText(payload), raw: payload, ms: Date.now() - started };
+  } catch (e) {
+    if (logger) logger.warn('[Support Agent] gọi Superagent lỗi: ' + e.message);
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
+ * Tạo bộ quyết định bằng agent.
+ * Trả { decision, error, ms, prompt }. decision = null nghĩa là phải dùng dự phòng.
+ */
+function createAgentDecider({ config, fetchImpl = null, logger = console }) {
+  return async function agentDecider(ctx) {
+    const prompt = buildPrompt({ ...ctx, config });
+    try {
+      const out = await askAgent({ prompt, config, fetchImpl, logger });
+      const decision = parseDecision(out.text);
+      if (!decision) {
+        return { decision: null, error: 'Agent trả lời không có JSON quyết định', ms: out.ms, prompt, text: out.text };
+      }
+      return { decision, error: null, ms: out.ms, prompt, text: out.text };
+    } catch (e) {
+      return { decision: null, error: e.message, ms: 0, prompt };
+    }
+  };
+}
+
+module.exports = { buildPrompt, parseDecision, extractText, askAgent, createAgentDecider, BASE_CLAUSES };

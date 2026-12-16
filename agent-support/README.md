@@ -1,9 +1,15 @@
 # CRABOR Support Agent
 
-Backend tự động xử lý khiếu nại của khách cho nền tảng CRABOR. Agent đọc nội dung
-khiếu nại, tra đơn, phân loại, **áp dụng đúng điều khoản trong Thỏa thuận hợp tác
-Đối tác và Chính sách nền tảng đang có trong repo**, rồi tự hoàn tiền, khấu trừ đối
-tác, ghi nhận vi phạm và push thông báo tới app đối tác.
+Backend tự động xử lý khiếu nại của khách cho nền tảng CRABOR.
+
+**Ai quyết định:** chính Superagent (Claude) đọc hồ sơ rồi quyết định, dựa trực tiếp
+trên Thỏa thuận hợp tác Đối tác và Chính sách nền tảng trong repo. Backend chỉ làm ba
+việc: dựng hồ sơ kèm điều khoản, kẹp quyết định lại theo trần tiền và luật, rồi thi
+hành (hoàn tiền, khấu trừ đối tác, ghi vi phạm, push app đối tác).
+
+**Coco AI / Groq không tham gia xử lý khiếu nại.** Coco chỉ còn là chatbot. Luồng cũ
+`POST /api/support/order` trước đây để Coco phán quyết và tự cảnh cáo tài khoản, nay
+đã chuyển hẳn sang Support Agent.
 
 Căn cứ pháp lý được lấy trực tiếp từ hai file có sẵn, không chép tay lại:
 
@@ -32,9 +38,21 @@ Repo này đã gắn sẵn dòng trên. Không cần sửa gì khác trong `serv
 Thêm biến môi trường (xem `.env.example`):
 
 ```
-AGENT_API_KEY=<khóa riêng cho cron/agent, dùng chung với /api/csa/*>
+# Bộ quyết định: agent (Claude) là mặc định
+SUPPORT_DECIDER=agent
+SUPERAGENT_API_URL=https://api.base44.com/api/agents/<agent_id>
+SUPERAGENT_API_KEY=<khóa API trong mục Developer / API Docs của agent>
+SUPERAGENT_CONVERSATION_ID=default
+SUPERAGENT_TIMEOUT_MS=45000
+SUPPORT_AGENT_FALLBACK=1
+
+# Khóa cho cron/agent nội bộ gọi /api/agent/support/*
+AGENT_API_KEY=<khóa riêng, dùng chung với /api/csa/*>
 SUPPORT_TICK_MINUTES=10
 ```
+
+Muốn chạy hoàn toàn offline (test, demo) thì đặt `SUPPORT_DECIDER=engine`: bộ luật nội
+bộ quyết định, vẫn trích dẫn đúng điều khoản.
 
 Xem agent quyết định gì trong 4 tình huống mẫu (không cần cài gì thêm):
 
@@ -64,8 +82,14 @@ Khách gửi khiếu nại (app: POST /api/support/cases)
 [2] Phân loại (classify.js): 18 loại khiếu nại theo 3 dịch vụ
         |   bắt cờ leo thang: ngộ độc, mất tài sản, đe dọa, pháp lý, dị ứng
         v
-[3] Ra quyết định (engine.js): bên chịu trách nhiệm, số tiền, mức vi phạm,
-        |   trích dẫn điều khoản, có được tự áp dụng hay không
+[3] Agent quyết định (agent-bridge.js -> Superagent/Claude):
+        |   hồ sơ gồm khiếu nại, dữ liệu đơn, nguyên văn điều khoản, trần tiền
+        |   agent trả JSON: bên chịu trách nhiệm, số tiền, mức vi phạm, trích dẫn
+        v
+[3b] Chốt an toàn (validate-decision.js): kẹp tiền theo trần và giá trị đơn,
+        |   loại điều khoản không tồn tại, hạ mức tạm ngưng nếu thiếu bằng chứng,
+        |   chỉ cho tự thi hành khi đủ điều kiện. Agent lỗi thì bộ luật nội bộ
+        |   (engine.js) tiếp quản, hồ sơ không bị mất.
         v
 [4] Lưu case + ghi event (audit) + tạo SupportTicket để admin thấy ở màn hình cũ
         |
@@ -175,7 +199,9 @@ agent-support/
   index.js        điểm cài đặt (app, io, deps) + cron
   policy-book.js  điều khoản gốc + bộ luật quyết định + từ khóa phân loại
   classify.js     phân loại khiếu nại, bắt cờ leo thang
-  engine.js       ra quyết định (hàm thuần, không I/O)
+  agent-bridge.js dựng hồ sơ + gọi Superagent API, bóc JSON quyết định
+  validate-decision.js chốt an toàn cho quyết định của agent
+  engine.js       bộ luật nội bộ: dựng khung, dự phòng, hàm thuần không I/O
   service.js      luồng nghiệp vụ: tạo case, áp dụng, phản hồi, duyệt, tick
   repos.js        cầu nối MongoDB/server.js
   routes.js       API
@@ -193,3 +219,6 @@ agent-support/
    `public/partner-app` để đối tác bấm xem và gửi ảnh.
 3. **Ngưỡng tiền**: mặc định 150.000đ (đồ ăn), 200.000đ (giặt là, dọn nhà). Nên
    chỉnh theo khẩu vị rủi ro thực tế.
+4. **Khóa Superagent**: cần dán `SUPERAGENT_API_URL` và `SUPERAGENT_API_KEY` vào
+   `.env` của server thì agent mới quyết định thay bộ luật nội bộ. Thiếu khóa thì hệ
+   thống tự chạy bằng bộ luật nội bộ và ghi rõ trong log.

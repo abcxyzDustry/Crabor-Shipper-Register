@@ -68,6 +68,44 @@ module.exports = function installSupportAgent(app, io, deps = {}) {
     }
   }
 
+  /**
+   * Cầu nối cho luồng cũ POST /api/support/order: trước đây Coco AI (Groq) tự phán
+   * quyết rồi cảnh cáo tài khoản. Nay hồ sơ được đưa cho Support Agent (Claude)
+   * quyết định theo điều khoản, Coco chỉ còn là chatbot.
+   * Trả về dữ liệu gọn để route cũ hiển thị cho khách.
+   */
+  async function handleOrderComplaint(input = {}) {
+    const out = await service.createCase({
+      orderId: input.orderId,
+      text: input.text,
+      customerId: input.customerId,
+      evidenceUrls: input.evidenceUrls || [],
+      claimedItemValue: input.claimedItemValue,
+      source: input.source || 'app',
+      actor: 'agent',
+    });
+    const d = out.decision || {};
+    return {
+      caseId: out.caseId,
+      issueType: out.issueType,
+      issueLabel: d.issueLabel || out.issueType,
+      status: out.status,
+      refund: out.refund,
+      deduction: out.deduction,
+      penalty: out.penalty,
+      decisionBy: d.by || 'engine',
+      reasoning: d.reasoning || '',
+      citations: (d.citations || []).map((c) => ({ ref: c.ref, doc: c.doc })),
+      customerReply: out.aiDraftReply,
+      guardNotes: d.guardNotes || [],
+    };
+  }
+
+  // Cho các route khác trong server.js dùng lại
+  if (app && app.locals) app.locals.supportAgent = { service, repos, config, handleOrderComplaint };
+
+  const decider = config.useAgentDecider ? 'Superagent (Claude)' : 'bộ luật nội bộ (chưa cấu hình SUPERAGENT_API_KEY)';
   console.log('[SupportAgent] sẵn sàng: /api/support/cases, /api/partner/support/cases, /api/agent/support/*');
-  return { service, repos, config };
+  console.log('[SupportAgent] bộ quyết định khiếu nại: ' + decider + ' — Coco AI chỉ làm chatbot');
+  return { service, repos, config, handleOrderComplaint };
 };
