@@ -2033,7 +2033,7 @@ giatLaSchema.pre("save", function(next) {
   this.phone = normalizePhone(this.phone);
   if (!this.registerId) this.registerId = newRegisterId("CRB-GL");
   this.fullName = `${this.lastName||""} ${this.firstName||""}`.trim();
-  if (!this.commission) this.commission = 18;
+  if (!this.commission) this.commission = 20;
   next();
 });
 const GiatLa = mongoose.model("GiatLaPartner", giatLaSchema, "giatla_partners");
@@ -2064,7 +2064,7 @@ giupViecSchema.pre("save", function(next) {
   this.phone = normalizePhone(this.phone);
   if (!this.registerId) this.registerId = newRegisterId("CRB-GV");
   this.fullName = `${this.lastName||""} ${this.firstName||""}`.trim();
-  if (!this.commission) this.commission = 15;
+  if (!this.commission) this.commission = 20;
   next();
 });
 const GiupViec = mongoose.model("GiupViecPartner", giupViecSchema, "giupviec_partners");
@@ -2097,7 +2097,7 @@ chinaShopSchema.pre("save", function(next) {
   this.phone = normalizePhone(this.phone);
   if (!this.registerId) this.registerId = newRegisterId("CRB-CS");
   this.fullName = `${this.lastName||""} ${this.firstName||""}`.trim();
-  if (!this.commission) this.commission = 12;
+  if (!this.commission) this.commission = 20;
   next();
 });
 const ChinaShop = mongoose.model("ChinaShopPartner", chinaShopSchema, "chinashop_partners");
@@ -4003,12 +4003,12 @@ app.post("/api/shipper/fee/payos/confirm", async (req, res) => {
     let info = null;
     if (typeof payOS.paymentRequests?.get === 'function') info = await payOS.paymentRequests.get(String(orderCode));
     // Chỉ ghi nhận đã trả phí khi: link PAID + đúng mã đã cấp cho shipper này +
-    // số tiền thực trả >= 199.000đ. Trước đây bất kỳ link PAID nào cũng được
-    // tính là phí của người đang đăng nhập (trả 1.000đ là qua).
+    // số tiền thực trả >= 200.000đ (đúng phí hồ sơ Điều 3.1). Trước đây bất kỳ
+    // link PAID nào cũng được tính là phí của người đang đăng nhập (trả 1.000đ là qua).
     const shipperDoc = await Shipper.findById(req.session.shipperId).select("feePayosOrderCode").lean();
     const amountPaid = Math.round(Number(info?.amountPaid ?? info?.amount ?? 0)) || 0;
     const codeMatches = !!shipperDoc?.feePayosOrderCode && String(orderCode) === String(shipperDoc.feePayosOrderCode);
-    const paid = info?.status === "PAID" && codeMatches && amountPaid >= 199000;
+    const paid = info?.status === "PAID" && codeMatches && amountPaid >= 200000;
     if (info?.status === "PAID" && !paid) console.warn(`[ShipperFee PayOS] PAID nhưng không hợp lệ (codeMatches=${codeMatches}, amountPaid=${amountPaid}) cho shipper ${req.session.shipperId}`);
     if (paid) {
       await Shipper.findByIdAndUpdate(req.session.shipperId, {
@@ -7572,9 +7572,9 @@ app.get("/api/wallet/shipper", async (req, res) => {
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
     
     const [todayOrders, weekOrders, monthOrders, pendingTx] = await Promise.all([
-      Order.find({ shipperId: shipper._id, status: "delivered", deliveredAt: { $gte: todayStart } }).select("shipFee deliveryFee module total discount voucherShipperBear").lean(),
-      Order.find({ shipperId: shipper._id, status: "delivered", deliveredAt: { $gte: weekStart } }).select("shipFee deliveryFee module total discount voucherShipperBear").lean(),
-      Order.find({ shipperId: shipper._id, status: "delivered", deliveredAt: { $gte: monthStart } }).select("shipFee deliveryFee module total discount voucherShipperBear").lean(),
+      Order.find({ shipperId: shipper._id, status: "delivered", deliveredAt: { $gte: todayStart } }).select("shipFee deliveryFee module total discount voucherShipperBear paymentMethod").lean(),
+      Order.find({ shipperId: shipper._id, status: "delivered", deliveredAt: { $gte: weekStart } }).select("shipFee deliveryFee module total discount voucherShipperBear paymentMethod").lean(),
+      Order.find({ shipperId: shipper._id, status: "delivered", deliveredAt: { $gte: monthStart } }).select("shipFee deliveryFee module total discount voucherShipperBear paymentMethod").lean(),
       WalletQueue.find({ recipientId: shipper._id, recipientType: "shipper", status: "pending" }).lean(),
     ]);
     
@@ -15184,11 +15184,12 @@ app.get("/api/partner/stats", async (req, res) => {
       if (isLau) {
         const e = await calcEarnings({ ...o.toObject(), module: "laundry" }).catch(() => null);
         const lauTotal = Math.max(0, (o.finalTotal ?? o.estimatedTotal ?? 0) - (o.shipFee || 0) + (o.discount || 0));
-        const commissionPct = e?.commissionPct ?? 30;
+        const commissionPct = e?.commissionPct ?? 20;
         const platformFee = Math.round(lauTotal * commissionPct / 100);
         // Giong food: uu tien voucherPartnerBear DA LUU (VD don LAU-MUG1JFIW luu 0 -> 58800,
         // calc live lai luc voucher da xoa ra 11053 -> 47747 lech vi)
-        const lauRaw = Math.round(lauTotal * (1 - commissionPct / 100));
+        const lauRawGross = Math.round(lauTotal * (1 - commissionPct / 100));
+        const lauRaw = lauRawGross - Math.round(lauRawGross * gatewayFeeRate(o) / 100);
         const lauBear = typeof o.voucherPartnerBear === "number" ? o.voucherPartnerBear : null;
         const lauEarn = lauBear != null ? Math.max(0, lauRaw - lauBear) : (e?.partnerEarn ?? lauRaw);
         recentOrdersOut.push({
@@ -15217,7 +15218,8 @@ app.get("/api/partner/stats", async (req, res) => {
       const platformFee = Math.round(partnerBase * commissionPct / 100);
       // Uu tien phan bo voucher DA LUU tren don (khop so da cong vi):
       // voucher cu bi xoa doc thi calc live chia ti le lai -> lech voi lich su vi (VD 47747 vs 58800)
-      const rawEarn = Math.round(partnerBase * (1 - commissionPct / 100));
+      const rawEarnGross = Math.round(partnerBase * (1 - commissionPct / 100));
+      const rawEarn = rawEarnGross - Math.round(rawEarnGross * gatewayFeeRate(o) / 100);
       const storedBear = typeof o.voucherPartnerBear === "number" ? o.voucherPartnerBear : null;
       const orderEarn = storedBear != null ? Math.max(0, rawEarn - storedBear) : (e?.partnerEarn ?? rawEarn);
       recentOrdersOut.push({
@@ -16198,8 +16200,9 @@ app.get("/api/partner/wallet/debug", async (req, res) => {
       const base = isLau
         ? Math.max(0, (o.finalTotal ?? o.estimatedTotal ?? 0) - (o.shipFee || 0) + (o.discount || 0))
         : Math.max(0, o.total || 0);
-      const pct = calc?.commissionPct ?? (isLau ? 30 : 20);
-      const raw = Math.round(base * (1 - pct / 100));
+      const pct = calc?.commissionPct ?? 20;
+      const rawGross = Math.round(base * (1 - pct / 100));
+      const raw = rawGross - Math.round(rawGross * gatewayFeeRate(o) / 100);
       const bear = typeof o.voucherPartnerBear === "number" ? o.voucherPartnerBear : null;
       const expected = bear != null ? Math.max(0, raw - bear) : Math.round(calc?.partnerEarn ?? raw);
       const got = credOf(o.orderId);
@@ -18581,7 +18584,7 @@ app.get("/api/analytics/revenue", adminAuth, async (req, res) => {
     const totalModRev  = ordersByModule.reduce((s, m) => s + (m.revenue || 0), 0);
 
     // Tính commission thật: aggregate serviceFee + (partnerBase * commissionPct) theo module
-    const commissionByModule = { food: 20, laundry: 30, cleaning: 30, china_shop: 20, ride: 30 };
+    const commissionByModule = { food: 20, laundry: 20, cleaning: 20, china_shop: 20, ride: 20 };
     let totalCraborCommission = 0;
     let totalServiceFees = 0;
 
@@ -19388,11 +19391,16 @@ setInterval(async () => {
 
 // ── Helper: tính commission shipper & partner ─────────────────
 // Commission mặc định theo module (fallback nếu không có trong DB)
-// Tỷ lệ nền tảng thống nhất:
-//   - Shipper / tài xế / người giúp việc: giữ 70% thu nhập (nền tảng thu 30%)
-//   - Partner nhà hàng & China Shop: giữ 80% giá hàng (nền tảng thu 20%/đơn)
-//   - Giặt là & Dọn nhà: nền tảng thu 30%
-const DEFAULT_COMMISSION = { food: 20, laundry: 30, cleaning: 30, china_shop: 20, ride: 30 };
+// ĐỐI CHIẾU THỎA THUẬN HỢP TÁC (2026-12-17):
+//   - Partner (Điều 5.1a): hoa hồng 20% giá trị đơn thành công — MỌI dịch vụ.
+//   - Shipper (Điều 3.3a): chiết khấu 20% trên tổng thu nhập mỗi cuốc.
+//   - Phí cổng thanh toán (Điều 5.1b / 3.3b): thu lại đúng mức đơn vị thanh
+//     toán tính cho CRABOR, hiện 1% trên phần giá trị thuộc về đối tác/shipper
+//     với đơn trực tuyến (PayOS/SePay/MoMo); đơn COD không áp dụng.
+const DEFAULT_COMMISSION = { food: 20, laundry: 20, cleaning: 20, china_shop: 20, ride: 20 };
+const PLATFORM_FEE_PCT = 20;          // chiết khấu shipper/tài xế/người giúp việc
+const ONLINE_GATEWAY_FEE_PCT = 1;     // phí cổng thu lại từ phần của partner/shipper (đơn online)
+const gatewayFeeRate = (order) => (['payos', 'sepay', 'momo'].includes(String((order && order.paymentMethod) || '').toLowerCase()) ? ONLINE_GATEWAY_FEE_PCT : 0);
 async function getCommissionPct(module){
   const v = await getConfig("commission_"+module, DEFAULT_COMMISSION[module] ?? 20);
   return Number(v);
@@ -19494,9 +19502,10 @@ async function applyVoucher(code, bases, customerId, module) {
 
 // ── Helper: thu nhập thực nhận của shipper sau khi gánh voucher (đồng bộ, cho thống kê) ──
 function shipperOrderEarnNet(o) {
-  const raw = Math.round(shipperOrderEarningsBase(o) * 0.7);
+  const raw = Math.round(shipperOrderEarningsBase(o) * (1 - PLATFORM_FEE_PCT / 100));
+  const gwFee = Math.round(raw * gatewayFeeRate(o) / 100);
   const bear = typeof o.voucherShipperBear === "number" ? o.voucherShipperBear : 0;
-  return Math.max(0, raw - bear);
+  return Math.max(0, raw - bear - gwFee);
 }
 
 async function calcEarnings(order) {
@@ -19517,8 +19526,7 @@ async function calcEarnings(order) {
   const discount   = order.discount   || 0;
   const module     = isCleaning ? 'cleaning' : (order.module || 'food');
 
-  // Platform thu 30% — shipper/tài xế/giúp việc giữ 70% (ride tính trên cước, dọn nhà trên giá ca)
-  const PLATFORM_FEE_PCT = 30;
+  // Chiết khấu 20% theo Điều 3.3(a) Thỏa thuận shipper (dùng hằng số PLATFORM_FEE_PCT toàn cục)
   const shipperEarnRaw = Math.round(shipperOrderEarningsBase(order) * (1 - PLATFORM_FEE_PCT / 100));
 
   // Hoa hồng thống nhất theo module (không đọc commission tùy biến từng partner)
@@ -19588,8 +19596,12 @@ async function calcEarnings(order) {
     }
   }
 
-  const shipperEarn = Math.max(0, shipperEarnRaw - voucherShipperBear);
-  const partnerEarn = Math.max(0, partnerEarnRaw - voucherPartnerBear);
+  // Phí cổng thanh toán thu lại từ phần của từng bên với đơn trực tuyến (Điều 5.1b/3.3b)
+  const gwRate = gatewayFeeRate(order);
+  const gatewayFeeShipper = gwRate > 0 ? Math.round(shipperEarnRaw * gwRate / 100) : 0;
+  const gatewayFeePartner = gwRate > 0 ? Math.round(partnerEarnRaw * gwRate / 100) : 0;
+  const shipperEarn = Math.max(0, shipperEarnRaw - voucherShipperBear - gatewayFeeShipper);
+  const partnerEarn = Math.max(0, partnerEarnRaw - voucherPartnerBear - gatewayFeePartner);
 
   // CRABOR giữ đúng serviceFee + hoa hồng (không mất tiền voucher).
   // Chỉ khi milestone (CRABOR chịu) thì craborEarn giảm đúng bằng discount.
@@ -19613,7 +19625,7 @@ async function calcEarnings(order) {
   }
 
   return { shipperEarn, partnerEarn, craborEarn, commissionPct, serviceFee, module, discount,
-           voucherShipperBear, voucherPartnerBear, voucherCraborBear };
+           voucherShipperBear, voucherPartnerBear, voucherCraborBear, gatewayFeeShipper, gatewayFeePartner };
 }
 
 // ── Helper: đếm số đơn đã hoàn thành của shipper (all-time + hôm nay) ──
@@ -19685,9 +19697,9 @@ async function getShipperStats(shipperId, shipper) {
     Order.countDocuments({ shipperId, status: "delivered" }),
     Order.countDocuments({ shipperId, status: "cancelled" }),
     Order.countDocuments({ shipperId, status: { $in: ["shipper_accepted","picking_up","at_partner","picked_up","delivering","in_progress","ready_return","shipper_returning","picked_up_by_shipper"] } }),
-    Order.find({ shipperId, status: "delivered", deliveredAt: { $gte: todayStart } }).select("shipFee deliveryFee module total discount voucherShipperBear").lean(),
-    Order.find({ shipperId, status: "delivered", deliveredAt: { $gte: weekStart } }).select("shipFee deliveryFee module total discount voucherShipperBear").lean(),
-    Order.find({ shipperId, status: "delivered", deliveredAt: { $gte: monthStart } }).select("shipFee deliveryFee module total discount voucherShipperBear").lean(),
+    Order.find({ shipperId, status: "delivered", deliveredAt: { $gte: todayStart } }).select("shipFee deliveryFee module total discount voucherShipperBear paymentMethod").lean(),
+    Order.find({ shipperId, status: "delivered", deliveredAt: { $gte: weekStart } }).select("shipFee deliveryFee module total discount voucherShipperBear paymentMethod").lean(),
+    Order.find({ shipperId, status: "delivered", deliveredAt: { $gte: monthStart } }).select("shipFee deliveryFee module total discount voucherShipperBear paymentMethod").lean(),
     Order.find({ shipperId, status: "delivered", ratingShipper: { $gte: 1 } }).select("ratingShipper").lean(),
   ]);
 
