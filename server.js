@@ -6165,7 +6165,17 @@ app.get("/api/support/my", async (req, res) => {
     // /api/support/my?role=customer&phone=... mà không cần cookie.
     else return res.status(401).json({ success:false, message:"Chưa đăng nhập" });
     const tickets = await SupportTicket.find(filter).sort({ createdAt:-1 }).limit(100);
-    res.json({ success:true, data:tickets, total:tickets.length });
+    // KHÔNG gửi ghi chú nội bộ xuống app khách: adminNote/warnings chứa tên
+    // agent xử lý, mã trạng thái nội bộ, số tiền khấu trừ đối tác... — kẻ xấu
+    // lợi dụng để dò cơ chế xử lý và chèn prompt độc vào khiếu nại.
+    const safeTickets = tickets.map((t) => {
+      const o = t.toObject ? t.toObject() : { ...t };
+      delete o.adminNote;
+      delete o.warnings;
+      o.aiReply = customerSafeReply(o.aiReply);
+      return o;
+    });
+    res.json({ success:true, data:safeTickets, total:safeTickets.length });
   } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
 });
 
@@ -6311,9 +6321,17 @@ app.post("/api/support/order", async (req, res) => {
       ticketId: ticket._id,
       caseId: agentOut.caseId,
       aiReply: reply,
-      warnings,
       autoStatus,
-      decision: agentOut,
+      // Chỉ gửi phần khách cần thấy: bỏ reasoning/guardNotes/decisionBy,
+      // deduction và mã nội bộ (issueType) — tránh lộ cơ chế xử lý qua API.
+      decision: {
+        caseId: agentOut.caseId,
+        status: agentOut.status,
+        refund: agentOut.refund,
+        citations: agentOut.citations,
+        customerReply: agentOut.customerReply,
+        issueLabel: agentOut.issueLabel,
+      },
       message: "Đã gửi hỗ trợ. "
         + (autoStatus === "resolved" ? "CRABOR đã xử lý theo chính sách." : "CS 24/7 sẽ theo dõi hồ sơ này."),
     });
@@ -6323,6 +6341,19 @@ app.post("/api/support/order", async (req, res) => {
     res.status(500).json({ success: false, message: 'Loi server noi bo' });
   }
 });
+
+// Lọc câu trả lời hiển thị cho khách: bản ghi cũ có thể chứa nhận định nội bộ
+// (tên agent/engine, mã trạng thái, phán quyết partner/shipper) — thay bằng
+// câu chung chung để không lộ cơ chế xử lý ra ngoài.
+function customerSafeReply(txt) {
+  const s = String(txt || '');
+  if (!s) return s;
+  const internal = /Support Agent|coco auto|food_missing_item|food_wrong_item|food_safety|awaiting_partner|pending_approval|partner:không|shipper:không|mức:low/i.test(s);
+  if (internal && !/CRABOR đã (xử lý|ghi nhận|tiếp nhận)/.test(s)) {
+    return 'CRABOR đã ghi nhận yêu cầu của bạn và đang xử lý theo chính sách. Cảm ơn bạn đã liên hệ.';
+  }
+  return s;
+}
 
 function buildAgentReply(out) {
   const d = out || {};
