@@ -11,7 +11,7 @@ const assert = require('node:assert');
 const baseConfig = require('../config');
 const { createService } = require('../service');
 const { createRoutes } = require('../routes');
-const { askAgent, extractText } = require('../agent-bridge');
+const { askAgent, extractText, buildConsultationPrompt } = require('../agent-bridge');
 const { validateDecision } = require('../validate-decision');
 const { createFakeRepos } = require('./fakes');
 
@@ -430,6 +430,30 @@ test('BNPL: khiếu nại được hoàn -> tự gỡ Ví Trả Sau, không lậ
   assert.equal(repos.db.bnplTxs[0].baseAmount, 130000 - Math.round(130000 * 45000 / 133900));
   assert.equal(repos.db.wallets['partner:p1'], 500000 - 45000, 'vẫn khấu trừ bên chịu trách nhiệm');
   assert.equal(repos.db.wallets['user:u1'], 0, 'không cộng ví (hoàn qua hạn mức trả sau)');
+});
+
+test('prompt tư vấn shipper: chứa phí 200.000đ, giấy tờ Điều 2 và link đăng ký', () => {
+  const p = buildConsultationPrompt({
+    role: 'shipper', name: 'Nguyen Van A',
+    note: 'Đăng ký Shipper qua landing page.\nHọ tên: Nguyen Van A\nGhi chú: chi phí đăng ký làm shipper như nào ạ?',
+    baseUrl: 'https://crabor.asia',
+  });
+  assert.match(p, /200\.000/);
+  assert.match(p, /CCCD/);
+  assert.match(p, /giấy phép lái xe/);
+  assert.match(p, /\/register#shipper/);
+  assert.match(p, /chi phí đăng ký làm shipper/);
+});
+
+test('prompt tư vấn khách: nêu rõ app chưa lên kho ứng dụng, mốc 2/2027', () => {
+  const p = buildConsultationPrompt({
+    role: 'customer', name: 'Bùi Thị Kim Ngân',
+    note: 'Đăng ký Khách hàng qua landing page.\nGhi chú: Cho e xin đường link để tải app ạk, hk thấy trên app store ạk',
+    baseUrl: 'https://crabor.asia',
+  });
+  assert.match(p, /CHƯA có trên App Store/);
+  assert.match(p, /đầu tháng 2\/2027/);
+  assert.match(p, /Tuyệt đối không gửi link kho ứng dụng/);
 });
 
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────

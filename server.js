@@ -6133,7 +6133,26 @@ app.post("/api/support", async (req, res) => {
     // Lỗi gửi mail không được làm hỏng request — ticket đã lưu xong; cờ
     // `mailed` chỉ đúng khi gửi thật thành công.
     let mailed = false;
-    if (mail) {
+    let agentReplied = false;
+    // Tư vấn trực tiếp từ landing page (form đăng ký data-lead hoặc hộp Trợ giúp):
+    // agent đọc ghi chú, đối chiếu thỏa thuận từng vai trò và gửi thư trả lời
+    // đúng câu hỏi. Lỗi agent -> rơi về mẫu xác nhận đăng ký cũ bên dưới.
+    const isConsultation = !!mail && type !== 'sos'
+      && (/qua landing page\./.test(message) || /^\[/.test(message));
+    if (isConsultation) {
+      try {
+        const replyText = await composeConsultationReply({ role: role || 'customer', name, message });
+        if (replyText) {
+          await deliverMail(MailTpl.consultationReplyEmail({ to: mail, name, role: role || 'customer', bodyText: replyText }));
+          mailed = true;
+          agentReplied = true;
+          await SupportTicket.findByIdAndUpdate(ticket._id, { aiReply: replyText }).catch(() => {});
+        }
+      } catch (e) {
+        console.error('[Support] agent tư vấn lỗi:', e.message);
+      }
+    }
+    if (mail && !mailed) {
       try {
         await Mail.consultation({ to: mail, name, role: role || "customer" });
         mailed = true;
@@ -6146,7 +6165,7 @@ app.post("/api/support", async (req, res) => {
       success: true, ticketId: ticket._id,
       mailed,
       message: mailed
-        ? "Đã gửi! Vui lòng kiểm tra hộp thư để xem xác nhận đăng ký."
+        ? (agentReplied ? "Đã gửi! Vui lòng kiểm tra hộp thư để xem phản hồi tư vấn." : "Đã gửi! Vui lòng kiểm tra hộp thư để xem xác nhận đăng ký.")
         : "Đã gửi yêu cầu hỗ trợ. Chúng tôi sẽ phản hồi trong 30 phút.",
     });
   } catch(err) { res.status(500).json({ success:false, message: publicError(err) }); }
@@ -6353,6 +6372,28 @@ function customerSafeReply(txt) {
     return 'CRABOR đã ghi nhận yêu cầu của bạn và đang xử lý theo chính sách. Cảm ơn bạn đã liên hệ.';
   }
   return s;
+}
+
+// Agent tự trả lời tư vấn từ landing page: đọc câu hỏi/ghi chú trong form,
+// đối chiếu dữ liệu chính thống của từng vai trò (phí, giấy tờ, link đăng ký,
+// trạng thái ra mắt app) rồi soạn thư trả lời. Lỗi/thiếu cấu hình -> null để
+// dùng mẫu xác nhận cũ.
+async function composeConsultationReply({ role, name, message }) {
+  const cfg = require('./agent-support/config');
+  if (!cfg.useAgentDecider) return null;
+  const { askAgent, buildConsultationPrompt } = require('./agent-support/agent-bridge');
+  const prompt = buildConsultationPrompt({
+    role: role || 'customer', name,
+    note: message,
+    baseUrl: process.env.BASE_URL || 'https://crabor.asia',
+  });
+  const out = await askAgent({ prompt, config: cfg, logger: console });
+  const text = String((out && out.text) || '')
+    .replace(/```[a-zA-Z]*|```/g, '')
+    .replace(/\*\*/g, '')
+    .trim();
+  if (text.length < 40) return null;
+  return text.slice(0, 4000);
 }
 
 function buildAgentReply(out) {

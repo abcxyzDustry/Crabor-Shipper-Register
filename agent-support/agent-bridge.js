@@ -392,4 +392,56 @@ function createAgentDecider({ config, fetchImpl = null, logger = console }) {
   };
 }
 
-module.exports = { buildPrompt, parseDecision, extractText, askAgent, createAgentDecider, BASE_CLAUSES };
+/**
+ * Dựng prompt trả lời tư vấn từ landing page (khách/shipper/partner điền form).
+ * Dữ liệu chính thống trích từ Thỏa thuận hợp tác của từng vai trò — agent chỉ
+ * diễn đạt lại theo đúng câu hỏi trong ghi chú, không tự chế thêm số liệu.
+ */
+function buildConsultationPrompt({ role = 'customer', name = '', note = '', baseUrl = 'https://crabor.asia' } = {}) {
+  const r = String(role || 'customer').toLowerCase();
+  const base = String(baseUrl || 'https://crabor.asia').replace(/\/+$/, '');
+  const FACTS = {
+    customer: [
+      `- Ứng dụng CRABOR CHƯA có trên App Store/Google Play ở thời điểm này: CRABOR đang hoàn tất khai báo với Bộ Công Thương và dự kiến đầu tháng 2/2027 sẽ có thông báo ra mắt chính thức.`,
+      `- Khách hiện chỉ có thể theo dõi thông tin tại ${base} và đăng ký nhận thông báo tại ${base}/register.`,
+      `- Tuyệt đối không gửi link kho ứng dụng (App Store/Google Play) vì chưa phát hành.`,
+    ],
+    shipper: [
+      `- Phí hồ sơ đăng ký shipper: một lần 200.000 đồng (Điều 3.1 Thỏa thuận shipper) — gồm chi phí thẩm định, xử lý hồ sơ, đối chiếu giấy tờ, xác thực danh tính, tạo và kích hoạt tài khoản.`,
+      `- Phí chỉ thu SAU khi hồ sơ được duyệt và TRƯỚC khi kích hoạt tài khoản, có chứng từ; đây là phí dịch vụ, không phải ký quỹ/đặt cọc. Đã kích hoạt thì không hoàn lại, trừ trường hợp CRABOR không kích hoạt được hoặc lỗi của CRABOR thì hoàn đủ trong 05 ngày làm việc (Điều 3.2).`,
+      `- Hồ sơ cần nộp (Điều 2): giấy tờ tùy thân (CCCD), giấy đăng ký xe, giấy phép lái xe theo danh mục CRABOR công bố, và xác thực danh tính điện tử (eKYC) khi đăng ký.`,
+      `- CRABOR không cung cấp đồng phục/túi/thùng đựng đồ ăn — shipper tự chuẩn bị phương tiện và dụng cụ giao hàng (Điều 3.5).`,
+      `- Thu nhập: thù lao từng cuốc hiển thị trước khi nhận đơn; CRABOR khấu trừ chiết khấu 20% trên tổng thu nhập mỗi cuốc (Điều 3.3). Ngoài phí hồ sơ và các khoản nêu trên, không thu phí tham gia/ký quỹ/đặt cọc/trả trước nào khác.`,
+      `- Link đăng ký: ${base}/register#shipper`,
+    ],
+    partner: [
+      `- Phí đăng ký đối tác: không thu phí tham gia/ký quỹ/đặt cọc (Điều 5.1e Thỏa thuận đối tác).`,
+      `- Hoa hồng: 20% trên giá trị đơn hàng thành công; phí xử lý thanh toán trực tuyến thu đúng bằng mức đơn vị thanh toán (Ví MoMo) tính cho CRABOR trên phần giá trị thuộc về đối tác (hiện 1% giá trị giao dịch, chưa gồm thuế GTGT), không áp dụng cho đơn COD (Điều 5.1).`,
+      `- Gói ưu tiên hiển thị là tùy chọn: 50.000 đồng/giờ nếu đối tác tự mua trong ứng dụng (Điều 5.1d).`,
+      `- Hồ sơ cần có (Điều 2): giấy tờ tùy thân hoặc giấy đăng ký kinh doanh (hoặc giấy tờ hợp pháp tương đương) và các giấy phép/chứng nhận bắt buộc theo loại dịch vụ (ví dụ giấy chứng nhận đủ điều kiện an toàn thực phẩm với đồ ăn).`,
+      `- Link đăng ký: ${base}/register#partner`,
+    ],
+  };
+  const facts = FACTS[r] || FACTS.customer;
+  const roleLabel = { customer: 'Khách hàng', shipper: 'Shipper (đối tác giao hàng)', partner: 'Đối tác (quán/tiệm/dịch vụ)' }[r] || 'Khách hàng';
+  const userText = String(note || '').slice(0, 2000);
+  return [
+    `Bạn là đội ngũ tư vấn của CRABOR (nền tảng thương mại điện tử trung gian gồm đồ ăn, giặt là, dọn nhà và giao hàng).`,
+    `Một người dùng vừa gửi biểu mẫu tư vấn từ landing page với vai trò: ${roleLabel}${name ? `, họ tên: ${name}` : ''}.`,
+    '',
+    '[NỘI DUNG NGƯỜI DÙNG GỬI]',
+    userText,
+    '',
+    '[DỮ LIỆU CHÍNH THỐNG — chỉ dùng các số liệu/diễn đạt dưới đây, không bịa thêm]',
+    ...facts,
+    '',
+    '[YÊU CẦU TRẢ LỜI]',
+    '- Trả lời TRỰC TIẾP đúng câu hỏi/ghi chú của người gửi, bằng tiếng Việt thân thiện, xưng hô "bạn", độ dài khoảng 120-260 từ.',
+    '- Hiểu ngữ cảnh: nếu họ hỏi tải app mà app chưa phát hành thì nói rõ lý do và mốc thời gian như dữ liệu trên, tuyệt đối không gửi link kho ứng dụng bịa.',
+    '- Nếu họ hỏi chi phí/điều kiện đăng ký: nêu đúng mức phí, giấy tờ cần có và dẫn link đăng ký ở dữ liệu trên.',
+    '- Chỉ trả về nội dung thư thuần văn bản (các đoạn văn, gạch đầu dòng bằng dấu "-" nếu cần), KHÔNG JSON, KHÔNG markdown đậm/nghiêng, KHÔNG nhắc đến AI/agent/hệ thống nội bộ hay quy trình xử lý.',
+    '- Kết thư bằng lời cảm ơn và dòng liên hệ hỗ trợ@crabor.asia nếu còn thắc mắc. Ký tên "Đội ngũ CRABOR".',
+  ].join('\n');
+}
+
+module.exports = { buildPrompt, parseDecision, extractText, askAgent, createAgentDecider, buildConsultationPrompt, BASE_CLAUSES };
