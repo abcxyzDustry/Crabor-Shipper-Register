@@ -403,7 +403,8 @@ function buildConsultationPrompt({ role = 'customer', name = '', note = '', base
   const FACTS = {
     customer: [
       `- Ứng dụng CRABOR CHƯA có trên App Store/Google Play ở thời điểm này: CRABOR đang hoàn tất khai báo với Bộ Công Thương và dự kiến đầu tháng 2/2027 sẽ có thông báo ra mắt chính thức.`,
-      `- Khách hiện chỉ có thể theo dõi thông tin tại ${base} và đăng ký nhận thông báo tại ${base}/register.`,
+      `- Khách theo dõi thông tin tại ${base}; email khách để lại ở biểu mẫu tư vấn đã được ghi nhận để CRABOR chủ động thông báo khi ra mắt.`,
+      `- Trang đăng ký hồ sơ trên website chỉ dành cho SHIPPER/ĐỐI TÁC nộp hồ sơ làm việc cùng CRABOR — tuyệt đối không hướng khách hàng vào trang đó, không nói khách "đăng ký tại đó để nhận thông báo" và không khuyên khách tải ứng dụng tại đó.`,
       `- Tuyệt đối không gửi link kho ứng dụng (App Store/Google Play) vì chưa phát hành.`,
     ],
     shipper: [

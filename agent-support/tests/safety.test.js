@@ -454,6 +454,10 @@ test('prompt tư vấn khách: nêu rõ app chưa lên kho ứng dụng, mốc 2
   assert.match(p, /CHƯA có trên App Store/);
   assert.match(p, /đầu tháng 2\/2027/);
   assert.match(p, /Tuyệt đối không gửi link kho ứng dụng/);
+  // /register là trang hồ sơ shipper/đối tác — không được hướng khách vào đó
+  // và không in URL /register trong dữ liệu của khách.
+  assert.match(p, /không hướng khách hàng vào trang đó/);
+  assert.ok(!p.includes('/register'), 'prompt khách không được chứa URL /register');
 });
 
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────
