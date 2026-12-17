@@ -48,7 +48,7 @@ function build(mongoose) {
     refund: {
       amount: { type: Number, default: 0 },
       route:  { type: String, enum: ['none', 'wallet', 'bnpl', 'original_method'], default: 'none' },
-      status: { type: String, enum: ['none', 'pending', 'credited', 'manual_required', 'failed'], default: 'none' },
+      status: { type: String, enum: ['none', 'pending', 'credited', 'reversed', 'manual_required', 'failed'], default: 'none' },
       txRef:  { type: String },
       note:   { type: String },
     },

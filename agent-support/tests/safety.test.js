@@ -400,6 +400,38 @@ test('khách bị khóa COD vẫn gửi khiếu nại được (Phần IX: vẫn
   assert.ok(row.caseId, 'khiếu nại vẫn được tiếp nhận dù đang bị khóa COD');
 });
 
+test('BNPL: khiếu nại được hoàn -> tự gỡ Ví Trả Sau, không lập lệnh hoàn tay', async () => {
+  const repos = createFakeRepos({
+    orders: [{
+      orderId: 'ORD-BNPL', module: 'food', customerId: 'u1', partnerId: 'p1', shipperId: 's1',
+      items: [{ name: 'Cơm gà xối mỡ', qty: 2, price: 45000 }, { name: 'Trà đào cam sả', qty: 1, price: 25000 }],
+      total: 115000, shipFee: 15000, finalTotal: 130000,
+      paymentMethod: 'bnpl', paymentStatus: 'paid', createdAt: T0, deliveredAt: T0,
+    }],
+    partners: [{ _id: 'p1', bizName: 'Quán Cơm Cô Ba' }],
+    shippers: [{ _id: 's1', fullName: 'Trần Văn Ship' }],
+    customers: [{ _id: 'u1', fullName: 'Khách A' }],
+    wallets: { 'partner:p1': 500000, 'shipper:s1': 0, 'user:u1': 0 },
+    bnplTxs: [{ orderId: 'ORD-BNPL', amount: 133900, baseAmount: 130000, fee: 3900, status: 'pending_bill' }],
+  });
+  const service = createService({
+    repos, config: baseConfig, clock: () => T0,
+    logger: { error() {}, warn() {}, log() {} },
+  });
+  const out = await service.createCase({
+    text: 'Đơn thiếu 1 phần cơm gà, mình chụp ảnh hộp đồ rồi',
+    orderId: 'ORD-BNPL', customerId: 'u1', evidenceUrls: ['https://x/a.jpg'],
+  });
+  assert.equal(out.status, 'resolved');
+  assert.equal(out.refund.status, 'reversed');
+  assert.equal(repos.db.refunds.length, 0, 'không lập lệnh hoàn tay');
+  assert.equal(repos.db.bnplTxs.length, 1, 'giao dịch trả sau còn lại phần chưa hoàn');
+  assert.equal(repos.db.bnplTxs[0].amount, 133900 - 45000);
+  assert.equal(repos.db.bnplTxs[0].baseAmount, 130000 - Math.round(130000 * 45000 / 133900));
+  assert.equal(repos.db.wallets['partner:p1'], 500000 - 45000, 'vẫn khấu trừ bên chịu trách nhiệm');
+  assert.equal(repos.db.wallets['user:u1'], 0, 'không cộng ví (hoàn qua hạn mức trả sau)');
+});
+
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────
 test('viewer (kể cả còn adminId trong phiên) bị chặn 401 ở endpoint decide', async () => {
   const { repos, service } = makeWorld();

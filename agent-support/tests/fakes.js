@@ -42,6 +42,8 @@ function createFakeRepos(seed = {}) {
     wallets: seed.wallets || {},   // key: `${ownerType}:${id}` -> balance
     penalties: [],                 // { ownerId, partyType, level, restoreAt, fineAmount }
     customerPenalties: [],         // { customerId, days }
+    bnplTxs: seed.bnplTxs || [],   // { orderId, amount, baseAmount, fee, status, invoiceId }
+    bnplInvoices: seed.bnplInvoices || [], // { _id, totalAmount, bnplFee, finalAmount, status }
     seq: 0,
   };
 
@@ -131,6 +133,39 @@ function createFakeRepos(seed = {}) {
       return db.wallets[k];
     },
     async createRefund(data) { const r = { ...data, _id: id('refund') }; db.refunds.push(r); return r; },
+    async reverseBnplRefund({ orderId, amount }) {
+      let remaining = Math.max(0, Math.round(Number(amount) || 0));
+      let reversed = 0;
+      let skippedPaidInvoice = false;
+      const txs = db.bnplTxs.filter((t) => String(t.orderId) === String(orderId) && ['pending_bill', 'billed'].includes(t.status));
+      for (const tx of txs) {
+        if (remaining <= 0) break;
+        const inv = tx.invoiceId ? db.bnplInvoices.find((i) => String(i._id) === String(tx.invoiceId)) : null;
+        if (tx.status === 'billed' && inv && inv.status === 'paid') { skippedPaidInvoice = true; continue; }
+        const baseAmt = Number(tx.baseAmount) || 0;
+        const feeAmt = Number(tx.fee) || 0;
+        const txAmt = Number(tx.amount) || (baseAmt + feeAmt);
+        if (txAmt <= 0) continue;
+        const take = Math.min(remaining, txAmt);
+        const baseTake = baseAmt > 0 ? Math.round(baseAmt * take / txAmt) : take;
+        const feeTake = Math.max(0, take - baseTake);
+        if (inv) {
+          inv.totalAmount = Math.max(0, (inv.totalAmount || 0) - baseTake);
+          inv.bnplFee = Math.max(0, (inv.bnplFee || 0) - feeTake);
+          inv.finalAmount = Math.max(0, (inv.finalAmount || 0) - take);
+        }
+        if (take >= txAmt) {
+          db.bnplTxs = db.bnplTxs.filter((t) => t !== tx);
+        } else {
+          tx.baseAmount = Math.max(0, baseAmt - baseTake);
+          tx.fee = Math.max(0, feeAmt - feeTake);
+          tx.amount = Math.max(0, txAmt - take);
+        }
+        reversed += take;
+        remaining -= take;
+      }
+      return { reversed, skippedPaidInvoice };
+    },
     async createDeduction(data) { const d = { ...data, _id: id('ded') }; db.deductions.push(d); return d; },
     async listPendingDeductions({ ownerId }) { return db.deductions.filter((d) => String(d.ownerId) === String(ownerId) && d.status === 'pending'); },
 

@@ -11,6 +11,7 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
     Order, LaundryOrder, CleaningOrder, User, Shipper,
     FoodPartner, GiatLa, GiupViec, ChinaShop, SupportTicket,
     SupportCase, SupportCaseEvent, SupportRefund, PartnerDeduction,
+    BNPLTx, BNPLInvoice,
   } = models;
 
   const partnerModels = [FoodPartner, GiatLa, GiupViec, ChinaShop].filter(Boolean);
@@ -127,6 +128,51 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
       return walletDebit(ownerId, ownerType, amount, 'debit', ref, note);
     },
     async createRefund(data) { return SupportRefund.create(data); },
+    // Gỡ khoản Ví Trả Sau khỏi hóa đơn khi khiếu nại được hoàn theo route bnpl:
+    // pending_bill giảm/xóa giao dịch; billed chưa trả trừ khỏi hóa đơn.
+    // Hóa đơn đã trả rồi thì bỏ qua (trả skippedPaidInvoice để service lập
+    // lệnh hoàn tay cho phần chưa gỡ được).
+    async reverseBnplRefund({ orderId, amount }) {
+      let remaining = Math.max(0, Math.round(Number(amount) || 0));
+      let reversed = 0;
+      let skippedPaidInvoice = false;
+      if (!BNPLTx || !orderId || remaining <= 0) return { reversed, skippedPaidInvoice };
+      const txs = await BNPLTx.find({ orderId, status: { $in: ['pending_bill', 'billed'] } }).sort({ createdAt: 1 });
+      for (const tx of txs) {
+        if (remaining <= 0) break;
+        const baseAmt = Number(tx.baseAmount) || 0;
+        const feeAmt = Number(tx.fee) || 0;
+        const txAmt = Number(tx.amount) || (baseAmt + feeAmt);
+        if (txAmt <= 0) continue;
+        let inv = null;
+        if (tx.status === 'billed' && tx.invoiceId && BNPLInvoice) {
+          inv = await BNPLInvoice.findById(tx.invoiceId);
+          if (inv && inv.status === 'paid') { skippedPaidInvoice = true; continue; }
+        }
+        const take = Math.min(remaining, txAmt);
+        const baseTake = baseAmt > 0 ? Math.round(baseAmt * take / txAmt) : take;
+        const feeTake = Math.max(0, take - baseTake);
+        if (inv) {
+          await BNPLInvoice.updateOne({ _id: inv._id }, { $set: {
+            totalAmount: Math.max(0, (inv.totalAmount || 0) - baseTake),
+            bnplFee: Math.max(0, (inv.bnplFee || 0) - feeTake),
+            finalAmount: Math.max(0, (inv.finalAmount || 0) - take),
+          } });
+        }
+        if (take >= txAmt) {
+          await BNPLTx.deleteOne({ _id: tx._id });
+        } else {
+          await BNPLTx.updateOne({ _id: tx._id }, { $set: {
+            baseAmount: Math.max(0, baseAmt - baseTake),
+            fee: Math.max(0, feeAmt - feeTake),
+            amount: Math.max(0, txAmt - take),
+          } });
+        }
+        reversed += take;
+        remaining -= take;
+      }
+      return { reversed, skippedPaidInvoice };
+    },
     async createDeduction(data) { return PartnerDeduction.create(data); },
     async listPendingDeductions({ ownerId }) {
       return PartnerDeduction.find({ ownerId, status: 'pending' }).lean();

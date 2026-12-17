@@ -326,6 +326,8 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       const prevRefundStatus = row.refund && row.refund.status;
       if (prevRefundStatus === 'credited') {
         result.refund = { status: 'credited', amount: Number(row.refund.amount) || refundAmount, skipped: true };
+      } else if (prevRefundStatus === 'reversed') {
+        result.refund = { status: 'reversed', amount: refundAmount, skipped: true };
       } else if (prevRefundStatus === 'manual_required' && refundRoute !== 'wallet') {
         result.refund = { status: 'manual_required', amount: refundAmount, skipped: true };
       } else if (refundRoute === 'wallet') {
@@ -346,8 +348,45 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       } else if (refundRoute === 'none') {
         result.refund = { status: 'none', reason: 'cod_chua_thu_tien' };
         await repos.updateCase(caseId, { 'refund.status': 'none', 'refund.note': 'Đơn COD chưa thu tiền, không phát sinh khoản hoàn (PL-VIII-3)' });
+      } else if (refundRoute === 'bnpl') {
+        // Ví Trả Sau: tự gỡ khỏi hóa đơn (pending giảm/xóa; billed chưa trả
+        // trừ khỏi hóa đơn). Phần hóa đơn đã trả rồi mới lập lệnh hoàn tay.
+        let reversed = 0;
+        try {
+          const rev = await repos.reverseBnplRefund({ customerId: row.customerId, orderId: row.orderId, amount: refundAmount, caseId });
+          reversed = rev && rev.reversed ? Number(rev.reversed) : 0;
+        } catch (e) {
+          result.refund = { status: 'failed', error: e.message };
+          await repos.updateCase(caseId, { 'refund.status': 'failed', 'refund.note': e.message });
+          await repos.addEvent({ caseId, type: 'error', actor: 'system', message: 'Gỡ Ví Trả Sau lỗi: ' + e.message, at });
+        }
+        if (!result.refund) {
+          if (reversed >= refundAmount) {
+            result.refund = { status: 'reversed', amount: refundAmount };
+            await repos.updateCase(caseId, { 'refund.status': 'reversed', 'refund.txRef': caseId });
+            await repos.addEvent({ caseId, type: 'refunded', actor, message: `Đã gỡ ${refundAmount}đ khỏi Ví Trả Sau của khách`, meta: { route: 'bnpl' }, at });
+          } else {
+            const remain = Math.max(0, refundAmount - reversed);
+            const rec = await repos.createRefund({
+              caseId, orderId: row.orderId, customerId: row.customerId,
+              amount: remain, method: 'bnpl',
+              status: 'pending_transfer',
+              note: `Hoàn phần chưa gỡ được qua Ví Trả Sau của khiếu nại ${caseId} (${row.issueType})`,
+            });
+            result.refund = { status: 'manual_required', amount: remain, reversedAmount: reversed, refundId: rec && rec._id };
+            await repos.updateCase(caseId, {
+              'refund.status': 'manual_required',
+              'refund.txRef': rec && rec._id ? String(rec._id) : caseId,
+            });
+            await repos.addEvent({
+              caseId, type: 'refunded', actor,
+              message: `Đã gỡ ${reversed}đ khỏi Ví Trả Sau; lập lệnh hoàn tay ${remain}đ còn lại`,
+              meta: { route: 'bnpl', reversed }, at,
+            });
+          }
+        }
       } else {
-        // MoMo / PayOS / SePay / chuyển khoản / BNPL: hoàn về đúng phương thức ban đầu
+        // MoMo / PayOS / SePay / chuyển khoản: hoàn về đúng phương thức ban đầu (thủ công)
         const rec = await repos.createRefund({
           caseId, orderId: row.orderId, customerId: row.customerId,
           amount: refundAmount, method: refundRoute,
@@ -381,7 +420,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       // Điều 7.2: đối tác bồi hoàn sau khi CRABOR đã chi tiền cho khách. Vì vậy chỉ
       // trừ ví ngay khi khoản hoàn đã thực sự vào ví khách (route wallet), hoặc khi
       // không phát sinh khoản hoàn (COD chưa thu tiền: chỉ mất phần doanh thu).
-      const refundSettled = !!(result.refund && result.refund.status === 'credited');
+      const refundSettled = !!(result.refund && (result.refund.status === 'credited' || result.refund.status === 'reversed'));
       const noRefundDue = refundAmount === 0;
       try {
         const balance = await repos.getWalletBalance({ ownerId: liableOwner.id, ownerType });

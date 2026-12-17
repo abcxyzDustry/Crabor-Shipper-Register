@@ -8413,91 +8413,136 @@ app.get("/api/bnpl/invoice/payos/:orderCode", async (req,res) => {
   } catch(e){ res.status(500).json({success:false,message: publicError(e)}); }
 });
 
-// ── AUTO-CANCEL: huỷ đơn quá 30 phút không được xác nhận ──
-// food/laundry/cleaning: partner không xác nhận trong 30p → huỷ
-// ride: 30p không tìm được tài xế → huỷ
-// Hoàn tiền: chỉ hoàn về ví CRABOR nếu đơn trả bằng ví; đơn bnpl xoá giao dịch trả sau; phương thức khác không hoàn
+// ── HOÀN TIỀN KHI HỦY ĐƠN (dùng chung hủy thường + tự động huỷ) ──
+// Quy tắc vận hành hiện hành:
+//  - Ví CRABOR: hoàn ngay về ví.
+//  - Ví Trả Sau (BNPL): tự gỡ khỏi hóa đơn (pending: giảm/xóa giao dịch;
+//    billed chưa trả: trừ khỏi hóa đơn). Hoá đơn đã trả rồi thì không gỡ
+//    được — phần đó giữ nguyên để kế toán/loại hình khác xử lý.
+//  - SePay/PayOS/MoMo/chuyển khoản đã thanh toán: hoàn về ví CRABOR.
+//  - Thu hồi: số dư đã cộng cho quán/shipper từ đơn bị hoàn sẽ bị khấu trừ
+//    lại (toàn phần khi hủy toàn đơn) hoặc ghi nợ chờ thu nếu ví chưa đủ.
+function orderPaidAmount(order) {
+  return Math.max(0, Math.round(
+    (order.finalTotal ?? order.finalPrice
+      ?? Math.max(0, (order.total || order.estimatedTotal || order.price || 0)
+        + (order.shipFee || 0) + (order.serviceFee || 0)
+        - (order.discount || order.voucherDiscount || 0))) || 0));
+}
+
+async function reverseBnplForOrder(orderId, amount) {
+  let remaining = Math.max(0, Math.round(Number(amount) || 0));
+  let reversed = 0;
+  let skippedPaidInvoice = false;
+  if (!orderId || remaining <= 0) return { reversed, skippedPaidInvoice };
+  const txs = await BNPLTx.find({ orderId, status: { $in: ['pending_bill', 'billed'] } }).sort({ createdAt: 1 });
+  for (const tx of txs) {
+    if (remaining <= 0) break;
+    const baseAmt = Number(tx.baseAmount) || 0;
+    const feeAmt = Number(tx.fee) || 0;
+    const txAmt = Number(tx.amount) || (baseAmt + feeAmt);
+    if (txAmt <= 0) continue;
+    let inv = null;
+    if (tx.status === 'billed' && tx.invoiceId) {
+      inv = await BNPLInvoice.findById(tx.invoiceId);
+      if (inv && inv.status === 'paid') { skippedPaidInvoice = true; continue; }
+    }
+    const take = Math.min(remaining, txAmt);
+    const baseTake = baseAmt > 0 ? Math.round(baseAmt * take / txAmt) : take;
+    const feeTake = Math.max(0, take - baseTake);
+    const newBase = Math.max(0, baseAmt - baseTake);
+    const newFee = Math.max(0, feeAmt - feeTake);
+    const newAmt = Math.max(0, txAmt - take);
+    if (inv) {
+      await BNPLInvoice.updateOne({ _id: inv._id }, { $set: {
+        totalAmount: Math.max(0, (inv.totalAmount || 0) - baseTake),
+        bnplFee: Math.max(0, (inv.bnplFee || 0) - feeTake),
+        finalAmount: Math.max(0, (inv.finalAmount || 0) - take),
+      } });
+    }
+    if (take >= txAmt) {
+      await BNPLTx.deleteOne({ _id: tx._id });
+    } else {
+      await BNPLTx.updateOne({ _id: tx._id }, { $set: { baseAmount: newBase, fee: newFee, amount: newAmt } });
+    }
+    reversed += take;
+    remaining -= take;
+  }
+  return { reversed, skippedPaidInvoice };
+}
+
+async function clawbackOrderEarnings(order, refundAmount, baseAmount) {
+  const ratio = baseAmount > 0 ? Math.min(1, Math.max(0, refundAmount) / baseAmount) : 1;
+  const out = {};
+  for (const ownerType of ['partner', 'shipper']) {
+    const ownerId = ownerType === 'partner' ? order.partnerId : order.shipperId;
+    if (!ownerId || !order.orderId) continue;
+    const txs = await WalletTx.find({ ownerId, ownerType, ref: order.orderId, type: 'credit' }).lean();
+    const credited = txs.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+    if (credited <= 0) continue;
+    const claw = Math.round(credited * ratio);
+    if (claw <= 0) continue;
+    try {
+      await walletDebit(ownerId, ownerType, claw, 'debit', order.orderId, `Thu hồi tiền đơn ${order.orderId} do hoàn tiền`);
+      out[ownerType] = claw;
+      await notifyUser(ownerType, ownerId, {
+        type: 'income', title: 'Điều chỉnh thu nhập do hoàn tiền',
+        body: `-${claw.toLocaleString('vi-VN')}đ từ đơn ${order.orderId} đã được thu hồi vì đơn đã hoàn tiền cho khách.`,
+        ref: order.orderId, refModule: order.module || 'food',
+      }).catch(() => {});
+    } catch (e) {
+      const PartnerDeduction = mongoose.models.PartnerDeduction;
+      if (PartnerDeduction) {
+        await PartnerDeduction.create({
+          ownerId, ownerType, amount: claw, status: 'pending',
+          reason: `Thu hồi đơn ${order.orderId} do hoàn tiền (ví chưa đủ số dư)`,
+          statementRef: 'CLAW-' + order.orderId,
+        }).catch(() => {});
+      }
+      out[ownerType] = 0;
+    }
+  }
+  return out;
+}
+
+async function refundOrderOnCancel(order, label) {
+  const amt = orderPaidAmount(order);
+  const cid = order.customerId || order.customer;
+  if (!cid || amt <= 0) return 'no_refund';
+  let result = 'no_refund';
+  if (order.paymentMethod === 'wallet') {
+    await walletCredit(cid, 'user', amt, order.orderId, `Hoàn tiền đơn ${order.orderId} (${label})`);
+    global._io?.to(`customer_${cid}`).emit('walletCredited', { amount: amt, orderId: order.orderId, message: `Hoàn ${amt.toLocaleString('vi-VN')}đ vào ví CRABOR` });
+    result = 'refunded_wallet';
+  } else if (order.paymentMethod === 'bnpl') {
+    const rev = await reverseBnplForOrder(order.orderId, amt);
+    if (rev.reversed > 0) {
+      global._io?.to(`customer_${cid}`).emit('bnplRefunded', { orderId: order.orderId, amount: rev.reversed });
+      result = 'bnpl_reversed';
+    }
+  } else if (order.paymentStatus === 'paid') {
+    // SePay/PayOS/MoMo/chuyển khoản đã trả tiền thật: hoàn về ví CRABOR
+    await walletCredit(cid, 'user', amt, order.orderId, `Hoàn tiền đơn ${order.orderId} (${label})`);
+    global._io?.to(`customer_${cid}`).emit('walletCredited', { amount: amt, orderId: order.orderId, message: `Hoàn ${amt.toLocaleString('vi-VN')}đ vào ví CRABOR (đơn đã hủy)` });
+    result = 'refunded_wallet';
+  }
+  if (result !== 'no_refund') {
+    await clawbackOrderEarnings(order, amt, amt).catch((e) => console.warn('[Clawback] lỗi:', e.message));
+  }
+  return result;
+}
+
 async function refundOnAutoCancel(order) {
   try {
-    const amt = order.finalTotal
-      ?? order.finalPrice
-      ?? Math.max(0, (order.total || order.estimatedTotal || order.price || 0)
-        + (order.shipFee || 0) + (order.serviceFee || 0)
-        - (order.discount || order.voucherDiscount || 0));
-    if (order.paymentMethod === 'wallet' && amt > 0) {
-      await walletCredit(order.customerId, 'user', amt, order.orderId, `Hoàn tiền đơn ${order.orderId} (tự động huỷ)`);
-      global._io?.to(`customer_${order.customerId}`).emit('walletCredited', { amount: amt, orderId: order.orderId, message: `Hoàn ${amt.toLocaleString('vi-VN')}đ vào ví CRABOR` });
-      return 'refunded_wallet';
-    }
-    if (order.paymentMethod === 'bnpl') {
-      // Giong refundOnCancel: xoa pending + tru billed khoi invoice de hoan han muc
-      const del = await BNPLTx.deleteMany({ orderId: order.orderId, status: 'pending_bill' });
-      const billedTx = await BNPLTx.find({ orderId: order.orderId, status: { $in: ['billed', 'paid'] } });
-      for (const tx of billedTx) {
-        if (tx.invoiceId) {
-          const inv = await BNPLInvoice.findById(tx.invoiceId);
-          if (inv && inv.status !== 'paid') {
-            const newTotal = Math.max(0, (inv.totalAmount || 0) - (tx.baseAmount || tx.amount || 0));
-            const newFee = Math.max(0, (inv.bnplFee || 0) - (tx.fee || 0));
-            const newFinal = Math.max(0, (inv.finalAmount || 0) - (tx.amount || 0));
-            await BNPLInvoice.updateOne({ _id: inv._id }, { $set: { totalAmount: newTotal, bnplFee: newFee, finalAmount: newFinal } });
-          }
-          await BNPLTx.updateOne({ _id: tx._id }, { $set: { status: 'pending_bill', invoiceId: null } });
-        }
-      }
-      // Thong bao cho customer de cap nhat han muc
-      const cid = order.customerId || order.customer;
-      if (cid) {
-        global._io?.to(`customer_${cid}`).emit('bnplRefunded', { orderId: order.orderId, amount: amt });
-      }
-      return (del.deletedCount > 0 || billedTx.length > 0) ? 'bnpl_reversed' : 'no_refund';
-    }
-    return 'no_refund';
-  } catch(e) { console.error('[AutoCancel] hoàn tiền lỗi:', e.message); return 'error'; }
+    return await refundOrderOnCancel(order, 'tự động huỷ');
+  } catch (e) { console.error('[AutoCancel] hoàn tiền lỗi:', e.message); return 'error'; }
 }
 
-// ── REFUND ON MANUAL CANCEL — hoàn tiền khi KHÁCH hủy đơn ──
-// wallet: hoàn về ví CRABOR | bnpl pending_bill: xoá giao dịch trả sau
-// bnpl billed (đã vào hóa đơn): trừ đúng invoice đó
 async function refundOnCancel(order) {
   try {
-    const amt = order.finalTotal
-      ?? order.finalPrice
-      ?? Math.max(0, (order.total || order.estimatedTotal || order.price || 0)
-        + (order.shipFee || 0) + (order.serviceFee || 0)
-        - (order.discount || order.voucherDiscount || 0));
-    const cid = order.customerId || order.customer;
-    if (!cid) return 'no_refund';
-
-    if (order.paymentMethod === 'wallet' && amt > 0) {
-      await walletCredit(cid, 'user', amt, order.orderId, `Hoàn tiền đơn ${order.orderId} (khách hủy)`);
-      global._io?.to(`customer_${cid}`).emit('walletCredited', { amount: amt, orderId: order.orderId, message: `Hoàn ${amt.toLocaleString('vi-VN')}đ vào ví CRABOR (đơn đã hủy)` });
-      return 'refunded_wallet';
-    }
-
-    if (order.paymentMethod === 'bnpl') {
-      // Xoá giao dịch trả sau còn pending (chưa lên hóa đơn)
-      const del = await BNPLTx.deleteMany({ orderId: order.orderId, status: 'pending_bill' });
-      // Nếu đã billed (đã vào hóa đơn) thì trừ ra khỏi invoice
-      const billedTx = await BNPLTx.find({ orderId: order.orderId, status: { $in: ['billed', 'paid'] } });
-      for (const tx of billedTx) {
-        if (tx.invoiceId) {
-          const inv = await BNPLInvoice.findById(tx.invoiceId);
-          if (inv && inv.status !== 'paid') {
-            const newTotal = Math.max(0, (inv.totalAmount || 0) - (tx.baseAmount || tx.amount || 0));
-            const newFee = Math.max(0, (inv.bnplFee || 0) - (tx.fee || 0));
-            const newFinal = Math.max(0, (inv.finalAmount || 0) - (tx.amount || 0));
-            await BNPLInvoice.updateOne({ _id: inv._id }, { $set: { totalAmount: newTotal, bnplFee: newFee, finalAmount: newFinal } });
-          }
-          await BNPLTx.updateOne({ _id: tx._id }, { $set: { status: 'pending_bill', invoiceId: null } });
-        }
-      }
-      return (del.deletedCount > 0 || billedTx.length > 0) ? 'bnpl_reversed' : 'no_refund';
-    }
-    return 'no_refund';
-  } catch(e) { console.error('[Cancel] hoàn tiền lỗi:', e.message); return 'error'; }
+    return await refundOrderOnCancel(order, 'khách hủy');
+  } catch (e) { console.error('[Cancel] hoàn tiền lỗi:', e.message); return 'error'; }
 }
-
 setInterval(async () => {
   try {
     const cutoff = new Date(Date.now() - 30 * 60 * 1000);
@@ -24340,6 +24385,7 @@ try {
     models: {
       Order, LaundryOrder, CleaningOrder, User, Shipper,
       FoodPartner, GiatLa, GiupViec, ChinaShop, SupportTicket,
+      BNPLTx, BNPLInvoice,
     },
     notifyUser, walletCredit, walletDebit,
   });

@@ -41,6 +41,8 @@ module.exports = function installSupportAgent(app, io, deps = {}) {
     GiupViec: deps.models && deps.models.GiupViec,
     ChinaShop: deps.models && deps.models.ChinaShop,
     SupportTicket: deps.models && deps.models.SupportTicket,
+    BNPLTx: deps.models && deps.models.BNPLTx,
+    BNPLInvoice: deps.models && deps.models.BNPLInvoice,
   };
 
   const repos = createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDebit });
