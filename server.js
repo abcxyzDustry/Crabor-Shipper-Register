@@ -2178,6 +2178,12 @@ adminNotes:  { type: String, trim: true },
     taxCode:       { type: String, trim: true },
     representative:{ type: String, trim: true },
     bankAccount:   { bankName: String, accountNo: String, accountName: String },
+    // Đồng ý Điều khoản & Chính sách — THIẾU 3 field này (đã sửa 2026-12-17)
+    // khiến /api/terms-accept bị Mongoose strict loại bỏ âm thầm: API báo
+    // thành công nhưng không lưu được, app kẹt vòng lặp ở màn gate điều khoản.
+    termsAccepted:   { type: Boolean, default: false },
+    termsAcceptedAt: { type: Date },
+    termsVersion:    { type: String, default: '' },
     // Ký kết Thỏa thuận hợp tác — THIẾU các field này khiến Mongoose strict
     // âm thầm bỏ qua khi lưu: đã ký cũng không lưu được, mốc nhắc 24h cũng
     // không lưu được nên bị nhắc mỗi giờ (lỗi phát hiện 2026-12-13).
@@ -2266,6 +2272,10 @@ const rideDriverSchema = new mongoose.Schema({
   adminNotes:   { type: String, trim: true },
   approvedAt:   Date,
   documents:    { cccdFront: String, cccdBack: String, selfie: String, licenseImg: String, vehicleImg: String },
+  // Đồng ý Điều khoản & Chính sách (đồng bộ với các model còn lại — thiếu là bị Mongoose bỏ qua khi lưu)
+  termsAccepted:   { type: Boolean, default: false },
+  termsAcceptedAt: { type: Date },
+  termsVersion:    { type: String, default: '' },
   // Ký kết thỏa thuận (đồng bộ với các model còn lại — thiếu là bị Mongoose bỏ qua khi lưu)
   contractSigned:   { type: Boolean, default: false },
   contractSignedAt: { type: Date },
@@ -13295,6 +13305,21 @@ app.get("/api/partner/me", async (req, res) => {
               pObj.contractName = sib.contractName;
               pObj.contractSignedAt = sib.contractSignedAt;
               pObj.contractVersion = sib.contractVersion;
+              break;
+            }
+          }
+        }
+        // Đồng bộ trạng thái đồng ý điều khoản giữa các module cùng SĐT
+        // (đồng nhất với contractSigned ở trên) để app không kẹt ở gate.
+        if (!pObj.termsAccepted) {
+          for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
+            if (!M || M === model) continue;
+            const sib = await M.findOne({ phone, termsAccepted: true })
+              .select('termsAcceptedAt termsVersion').lean().catch(() => null);
+            if (sib) {
+              pObj.termsAccepted = true;
+              pObj.termsAcceptedAt = sib.termsAcceptedAt;
+              pObj.termsVersion = sib.termsVersion || '';
               break;
             }
           }
