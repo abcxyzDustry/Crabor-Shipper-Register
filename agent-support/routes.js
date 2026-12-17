@@ -228,7 +228,9 @@ function createRoutes({ service, repos, config, io, logger = console }) {
     if (!ownerId) return res.status(401).json({ success: false, message: 'Chưa đăng nhập' });
     const row = await repos.getCase(req.params.id);
     if (!row) return res.status(404).json({ success: false, message: 'Không tìm thấy case' });
-    if (String(row.partnerId) !== String(ownerId)) {
+    // Chấp nhận cả shipper của đơn (đối tác giao hàng cũng có quyền giải trình
+    // — trước đây chỉ so partnerId khiến shipper không nộp giải trình được).
+    if (String(row.partnerId) !== String(ownerId) && String(row.shipperId) !== String(ownerId)) {
       return res.status(403).json({ success: false, message: 'Case này không thuộc tài khoản của bạn' });
     }
     const b = req.body || {};
