@@ -1,9 +1,10 @@
 // =============================================================================
-//  Sinh dữ liệu FAQ người dùng từ DOCX thành customer-app/shared/faq.js
+//  Sinh dữ liệu FAQ từ DOCX thành shared/faq.js của cả 3 app
 //
 //  Chạy: node sandbox/build-faq.js
-//  Nguồn: ..\CRABOR_FAQ_Nguoi_Dung.docx (thư mục gg)
-//  Đầu ra: ..\customer-app\shared\faq.js -> export USER_FAQ [{section,q,a}]
+//  Nguồn: ..\CRABOR_FAQ_Nguoi_Dung.docx / CRABOR_FAQ_Shipper.docx / CRABOR_FAQ_Doi_Tac.docx
+//  Đầu ra: customer-app/shared/faq.js (USER_FAQ), shipper-app/shared/faq.js (SHIPPER_FAQ),
+//          partner-app/shared/faq.js (PARTNER_FAQ) — mỗi mục {section,q,a}
 //  File sinh ra KHÔNG sửa tay — sửa DOCX rồi chạy lại script này.
 //
 //  Cấu trúc DOCX: 2 dòng đầu là tiêu đề/phụ đề; các dòng "N. ..." là mục lớn;
@@ -68,39 +69,48 @@ function parseDoc(xml) {
   return paras.filter(Boolean);
 }
 
-const buf = fs.readFileSync(SRC);
-const xml = zipRead(buf, 'word/document.xml').toString('utf8');
-const lines = parseDoc(xml);
+function buildOne({ srcName, outRel, exportName }) {
+  const src = path.join(WORKSPACE, srcName);
+  const outPath = path.join(WORKSPACE, outRel);
+  const buf = fs.readFileSync(src);
+  const xml = zipRead(buf, 'word/document.xml').toString('utf8');
+  const lines = parseDoc(xml);
 
-// Bỏ 2 dòng tiêu đề/phụ đề đầu tài liệu
-const body = lines.slice(2);
+  // Bỏ 2 dòng tiêu đề/phụ đề đầu tài liệu
+  const body = lines.slice(2);
 
-const entries = [];
-let section = '';
-for (const line of body) {
-  if (/^\d+\.\s/.test(line) && !line.includes('?')) {
-    section = line;
-    continue;
+  const entries = [];
+  let section = '';
+  for (const line of body) {
+    if (/^\d+\.\s/.test(line) && !line.includes('?')) {
+      section = line;
+      continue;
+    }
+    const qEnd = line.indexOf('?');
+    if (qEnd < 0) {
+      // Đoạn không có dấu hỏi: nối vào câu trả lời trước đó nếu có
+      if (entries.length) entries[entries.length - 1].a += ' ' + line;
+      continue;
+    }
+    const q = line.slice(0, qEnd + 1).trim();
+    const a = line.slice(qEnd + 1).trim();
+    entries.push({ section, q, a });
   }
-  const qEnd = line.indexOf('?');
-  if (qEnd < 0) {
-    // Đoạn không có dấu hỏi: nối vào câu trả lời trước đó nếu có
-    if (entries.length) entries[entries.length - 1].a += ' ' + line;
-    continue;
-  }
-  const q = line.slice(0, qEnd + 1).trim();
-  const a = line.slice(qEnd + 1).trim();
-  entries.push({ section, q, a });
+
+  const out = [
+    `// Sinh tự động từ ${srcName} bằng sandbox/build-faq.js — KHÔNG sửa tay.`,
+    '// Sửa nội dung FAQ: cập nhật file DOCX rồi chạy lại: node sandbox/build-faq.js (từ thư mục Crabor-Shipper-Register)',
+    `export const ${exportName} = ` + JSON.stringify(entries, null, 2) + ';',
+    '',
+    `export default ${exportName};`,
+    '',
+  ].join('\n');
+
+  fs.writeFileSync(outPath, out, 'utf8');
+  console.log(`${exportName}: ${entries.length} mục, ${new Set(entries.map((e) => e.section)).size} nhóm -> ${outRel}`);
+  return entries;
 }
 
-const out = [
-  '// Sinh tự động từ CRABOR_FAQ_Nguoi_Dung.docx bằng sandbox/build-faq.js — KHÔNG sửa tay.',
-  '// Sửa nội dung FAQ: cập nhật file DOCX rồi chạy lại: node sandbox/build-faq.js (từ thư mục Crabor-Shipper-Register)',
-  'export const USER_FAQ = ' + JSON.stringify(entries, null, 2) + ';',
-  '',
-  'export default USER_FAQ;',
-  '',
-].join('\n');
-
-fs.writeFileSync(OUT, out, 'utf8');
-console.log(`FAQ: ${entries.length} mục, ${new Set(entries.map((e) => e.section)).size} nhóm -> ${path.relative(WORKSPACE, OUT)}`);
+buildOne({ srcName: 'CRABOR_FAQ_Nguoi_Dung.docx', outRel: 'customer-app/shared/faq.js', exportName: 'USER_FAQ' });
+buildOne({ srcName: 'CRABOR_FAQ_Shipper.docx', outRel: 'shipper-app/shared/faq.js', exportName: 'SHIPPER_FAQ' });
+buildOne({ srcName: 'CRABOR_FAQ_Doi_Tac.docx', outRel: 'partner-app/shared/faq.js', exportName: 'PARTNER_FAQ' });
