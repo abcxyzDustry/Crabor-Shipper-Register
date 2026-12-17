@@ -156,7 +156,7 @@ window.CRABOR_AGREEMENTS = {
           ],
           [
             "p",
-            "4.4. Khấu trừ: Bên A chỉ khấu trừ vào thu nhập chưa quyết toán các khoản công nợ đã được đối soát, có bảng kê và đã thông báo cho Bên B."
+            "4.4. Khấu trừ: Bên A chỉ khấu trừ vào thu nhập chưa quyết toán các khoản công nợ đã được đối soát và khoản phạt vi phạm theo Điều 7.4, có bảng kê và đã thông báo cho Bên B."
           ],
           [
             "p",
@@ -228,6 +228,10 @@ window.CRABOR_AGREEMENTS = {
           [
             "p",
             "7.3. Bên B có quyền khiếu nại về quyết định của Bên A qua ứng dụng; Bên A phản hồi trong 03 đến 07 ngày làm việc."
+          ],
+          [
+            "p",
+            "7.4. Gian dối khi giải quyết khiếu nại: (a) Gian dối là việc Bên B cố ý cung cấp bằng chứng giả hoặc đã chỉnh sửa (ảnh, tin nhắn, dữ liệu định vị, xác nhận giao hàng), báo cáo sai sự thật về việc đã giao, đã liên hệ Người dùng hoặc tình trạng đơn hàng, hoặc che giấu, xóa bỏ bằng chứng liên quan đến khiếu nại. (b) Khi Bên A đối chiếu bằng chứng và xác định có gian dối, Bên A thông báo cho Bên B qua ứng dụng kèm lý do và bằng chứng; Bên B có 03 ngày làm việc để phản hồi. (c) Nếu sau phản hồi vẫn xác định có gian dối, Bên B chịu khoản phạt vi phạm bằng 8% giá trị đơn hàng bị khiếu nại (gồm tiền hàng và phí giao hàng) cho mỗi lần vi phạm; Bên A được khấu trừ vào thu nhập chưa quyết toán theo Điều 4.4, phần chưa khấu trừ hết Bên B thanh toán bổ sung. (d) Đây là khoản phạt vi phạm hợp đồng do hai bên thỏa thuận, không phải xử phạt vi phạm hành chính, áp dụng trong phạm vi pháp luật cho phép; khoản phạt này không loại trừ quyền yêu cầu bồi hoàn theo Điều 6.3 và các biện pháp tại Điều 7.1, Điều 8.2. (e) Bên B có quyền khiếu nại quyết định này theo Điều 7.3."
           ]
         ]
       },
@@ -542,6 +546,10 @@ window.CRABOR_AGREEMENTS = {
           [
             "p",
             "6.4. Bên A đối chiếu bằng chứng (ảnh xác minh, lịch sử đơn, trao đổi trong ứng dụng) và ra quyết định điều phối. Bên B có quyền phản hồi, cung cấp bằng chứng trước khi quyết định có hiệu lực, trừ trường hợp cần xử lý ngay để bảo vệ Người dùng."
+          ],
+          [
+            "p",
+            "6.5. Gian dối khi giải quyết khiếu nại: (a) Gian dối là việc Bên B cố ý cung cấp ảnh, chứng từ, tin nhắn hoặc đánh giá giả hoặc đã chỉnh sửa, khai sai sự thật về việc đã thực hiện đơn, về tình trạng hàng hóa, dịch vụ, hoặc che giấu, xóa bỏ bằng chứng liên quan đến khiếu nại. (b) Khi Bên A đối chiếu bằng chứng và xác định có gian dối, Bên A thông báo cho Bên B qua ứng dụng kèm lý do và bằng chứng; Bên B có 03 ngày làm việc để phản hồi. (c) Nếu sau phản hồi vẫn xác định có gian dối, Bên B chịu khoản phạt vi phạm bằng 8% giá trị đơn hàng bị khiếu nại (gồm tiền hàng và phí giao hàng) cho mỗi lần vi phạm; Bên A được khấu trừ theo Điều 7.3. (d) Đây là khoản phạt vi phạm hợp đồng do hai bên thỏa thuận, không phải xử phạt vi phạm hành chính, áp dụng trong phạm vi pháp luật cho phép; khoản phạt này không loại trừ quyền yêu cầu bồi hoàn theo Điều 7.2 và các biện pháp tại Điều 11. (e) Bên B có quyền khiếu nại quyết định này qua ứng dụng; Bên A phản hồi trong 03 đến 07 ngày làm việc."
           ]
         ]
       },
@@ -558,7 +566,7 @@ window.CRABOR_AGREEMENTS = {
           ],
           [
             "p",
-            "7.3. Bên A có quyền khấu trừ khoản bồi hoàn nêu trên vào khoản tiền chưa chi trả cho Bên B, sau khi đã đối soát, gửi bảng kê và thông báo cho Bên B. Phần chưa khấu trừ hết, Bên B thanh toán bổ sung."
+            "7.3. Bên A có quyền khấu trừ khoản bồi hoàn nêu trên và khoản phạt vi phạm theo Điều 6.5 vào khoản tiền chưa chi trả cho Bên B, sau khi đã đối soát, gửi bảng kê và thông báo cho Bên B. Phần chưa khấu trừ hết, Bên B thanh toán bổ sung."
           ],
           [
             "p",

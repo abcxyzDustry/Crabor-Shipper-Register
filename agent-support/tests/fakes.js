@@ -136,7 +136,7 @@ function createFakeRepos(seed = {}) {
 
     async applyPenalty({ partyType, ownerId, level, restoreAt, fineAmount = 0, caseId = '', reason = '' }) {
       db.penalties.push({ ownerId, partyType, level, restoreAt, fineAmount, caseId });
-      if (level === 'suspend_until_fine' && Number(fineAmount) > 0) {
+      if (level === 'fine_fraud' && Number(fineAmount) > 0) {
         const d = { caseId, ownerId, ownerType: partyType, amount: Number(fineAmount), status: 'pending', reason, _id: id('ded') };
         db.deductions.push(d);
         const doc = (partyType === 'shipper' ? db.shippers : db.partners).find((x) => String(x._id) === String(ownerId));
@@ -148,8 +148,7 @@ function createFakeRepos(seed = {}) {
       db.customerPenalties.push({ customerId, days });
       const u = db.customers.find((x) => String(x._id) === String(customerId));
       if (u) {
-        const until = new Date(Date.now() + Math.max(1, Number(days) || 30) * 86400e3);
-        u.codBlockedUntil = until; u.complaintBlockedUntil = until;
+        u.codBlockedUntil = new Date(Date.now() + Math.max(1, Number(days) || 30) * 86400e3);
       }
       return true;
     },

@@ -135,14 +135,14 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
     // ── Xử lý vi phạm ─────────────────────────────────────
     async applyPenalty({ module, partyType, ownerId, level, reason, hours, restoreAt, fineAmount = 0, caseId = '' }) {
       if (!ownerId || level === 'none' || level === 'reminder' || level === 'warning') return false;
-      const isFine = level === 'suspend_until_fine' && Number(fineAmount) > 0;
+      const isFine = level === 'fine_fraud' && Number(fineAmount) > 0;
       if (isFine) {
         // Ghi sổ phạt chờ thu: nộp đủ (tự khấu trừ khi ví đủ tiền, xem
-        // settleOwnerFines ở server.js) mới mở lại nhận đơn — DT-12.1.
+        // settleOwnerFines ở server.js) mới mở lại nhận đơn — Điều 6.5/7.4.
         await safe(() => PartnerDeduction.create({
           caseId: caseId || undefined, ownerId, ownerType: partyType,
           amount: Number(fineAmount), status: 'pending',
-          reason: `Phạt khiếu nại ${reason} (DT-12.1)`.slice(0, 300),
+          reason: `Phạt gian dối khiếu nại ${reason} (Điều 6.5/7.4)`.slice(0, 300),
           statementRef: 'FINE-' + String(caseId || Date.now()),
         }));
       }
@@ -151,7 +151,7 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
           ? {
             $set: {
               isAccepting: false, fineSuspended: true,
-              adminNotes: `[SupportAgent] ${level}: ${reason} — nộp phạt ${Number(fineAmount).toLocaleString('vi-VN')}đ để nhận đơn lại (DT-12.1)`.slice(0, 500),
+              adminNotes: `[SupportAgent] ${level}: ${reason} — nộp phạt ${Number(fineAmount).toLocaleString('vi-VN')}đ để nhận đơn lại (gian dối khiếu nại)`.slice(0, 500),
             },
             $inc: { finePending: Number(fineAmount) },
           }
@@ -179,17 +179,15 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
       }
       return false;
     },
-    // Khách khiếu nại gian dối đã xác minh (PL-IX-3): tạm khóa COD + khiếu nại tự động
+    // Khách khiếu nại gian dối đã xác minh (PL-IX-4): chỉ khóa COD theo thời
+    // hạn tương xứng — khiếu nại vẫn được tiếp nhận và xử lý bình thường.
     async applyCustomerPenalty({ customerId, days = 30 }) {
       if (!customerId || !User) return false;
       const until = new Date(Date.now() + Math.max(1, Number(days) || 30) * 86400e3);
-      const cur = await safe(() => User.findById(customerId).select('codBlockedUntil complaintBlockedUntil').lean());
+      const cur = await safe(() => User.findById(customerId).select('codBlockedUntil').lean());
       const later = (a) => new Date(Math.max(until.getTime(), a ? new Date(a).getTime() : 0));
       await safe(() => User.findByIdAndUpdate(customerId, {
-        $set: {
-          codBlockedUntil: later(cur && cur.codBlockedUntil),
-          complaintBlockedUntil: later(cur && cur.complaintBlockedUntil),
-        },
+        $set: { codBlockedUntil: later(cur && cur.codBlockedUntil) },
       }));
       return true;
     },

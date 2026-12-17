@@ -214,7 +214,7 @@ test('createCase với mirrorToSupportTicket=false: không tạo ticket gương 
   assert.equal(repos.db.tickets.length, 0);
 });
 
-// ── 6. validate: phạt nộp tiền (DT-12.1) + khóa khách gian dối (PL-IX-3) ──
+// ── 6. validate: phạt gian dối 8% (Điều 6.5/7.4) + khóa COD khách (PL-IX-4) ──
 function fakeFallback() {
   return {
     module: 'food', issueType: 'food_missing_item', severity: 'high', confidence: 'high',
@@ -230,38 +230,38 @@ function fakeFallback() {
   };
 }
 
-test('validate: suspend_until_fine bị hạ còn cảnh cáo khi thiếu bằng chứng', () => {
+test('validate: fine_fraud bị hạ còn cảnh cáo khi thiếu bằng chứng', () => {
   const d = validateDecision(
-    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'suspend_until_fine', fineAmount: 999999 }, citations: ['DT-12.1'], autoApply: true, customerMessage: 'x' },
+    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'fine_fraud', fineAmount: 999999 }, citations: ['DT-7.4'], autoApply: true, customerMessage: 'x' },
     { fallback: fakeFallback(), module: 'food', config: baseConfig, hasEvidence: false, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
   );
   assert.equal(d.penalty.level, 'warning');
   assert.equal(d.penalty.fineAmount, 0);
 });
 
-test('validate: suspend_until_fine có bằng chứng + sau giải trình -> phạt chốt 500.000đ, tự thi hành', () => {
+test('validate: fine_fraud có bằng chứng + sau giải trình -> phạt 8% giá trị đơn (10.400đ), tự thi hành', () => {
   const d = validateDecision(
-    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'suspend_until_fine', fineAmount: 999999 }, citations: ['DT-12.1'], autoApply: true, customerMessage: 'x' },
+    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'fine_fraud', fineAmount: 999999 }, citations: ['DT-7.4'], autoApply: true, customerMessage: 'x' },
     { fallback: fakeFallback(), module: 'food', config: baseConfig, hasEvidence: true, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
   );
-  assert.equal(d.penalty.level, 'suspend_until_fine');
-  assert.equal(d.penalty.fineAmount, 500000);
+  assert.equal(d.penalty.level, 'fine_fraud');
+  assert.equal(d.penalty.fineAmount, 10400, '8% của 130.000đ, backend tự tính');
   assert.equal(d.autoApply, true);
 });
 
-test('validate: suspend_until_fine ở lần tiếp nhận đầu (chưa giải trình) không tự thi hành', () => {
+test('validate: fine_fraud ở lần tiếp nhận đầu (chưa giải trình) không tự thi hành', () => {
   const d = validateDecision(
-    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'suspend_until_fine' }, citations: ['DT-12.1'], autoApply: true, customerMessage: 'x' },
+    { issueType: 'food_missing_item', liableParty: 'shipper', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' }, penalty: { level: 'fine_fraud' }, citations: ['DT-7.4'], autoApply: true, customerMessage: 'x' },
     { fallback: fakeFallback(), module: 'food', config: baseConfig, hasEvidence: true, withinWindow: true, orderCap: 130000, afterPartnerResponse: false },
   );
-  assert.equal(d.penalty.level, 'suspend_until_fine');
+  assert.equal(d.penalty.level, 'fine_fraud');
   assert.equal(d.autoApply, false);
 });
 
 test('validate: khách gian dối (liable customer + bằng chứng) -> khóa COD, hoàn tiền về 0', () => {
   const fb = fakeFallback(); fb.liableParty = 'customer';
   const d = validateDecision(
-    { issueType: 'food_missing_item', liableParty: 'customer', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 0, from: 'none' }, penalty: { level: 'none' }, customerPenalty: { action: 'block_cod', days: 45 }, citations: ['PL-IX-3'], autoApply: true, customerMessage: 'x' },
+    { issueType: 'food_missing_item', liableParty: 'customer', refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 0, from: 'none' }, penalty: { level: 'none' }, customerPenalty: { action: 'block_cod', days: 45 }, citations: ['PL-IX-4'], autoApply: true, customerMessage: 'x' },
     { fallback: fb, module: 'food', config: baseConfig, hasEvidence: true, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
   );
   assert.equal(d.refund.amount, 0);
@@ -272,7 +272,7 @@ test('validate: khách gian dối (liable customer + bằng chứng) -> khóa CO
 test('validate: khóa COD bị bỏ khi thiếu bằng chứng', () => {
   const fb = fakeFallback(); fb.liableParty = 'customer';
   const d = validateDecision(
-    { issueType: 'food_missing_item', liableParty: 'customer', refund: { amount: 0, route: 'none' }, customerPenalty: { action: 'block_cod', days: 30 }, citations: ['PL-IX-3'], autoApply: true, customerMessage: 'x' },
+    { issueType: 'food_missing_item', liableParty: 'customer', refund: { amount: 0, route: 'none' }, customerPenalty: { action: 'block_cod', days: 30 }, citations: ['PL-IX-4'], autoApply: true, customerMessage: 'x' },
     { fallback: fb, module: 'food', config: baseConfig, hasEvidence: false, withinWindow: true, orderCap: 130000, afterPartnerResponse: true },
   );
   assert.deepEqual(d.customerPenalty, { action: 'none', days: 0 });
@@ -347,13 +347,13 @@ function worldWithAgent(agentDecision) {
   return { repos, service };
 }
 
-test('shipper nộp ảnh giao thiếu: agent phạt 500k (DT-12.1), tạm dừng nhận đơn', async () => {
+test('shipper gian dối bằng chứng: agent phạt 8% giá trị đơn (Điều 7.4), tạm dừng nhận đơn', async () => {
   const { repos, service } = worldWithAgent({
     issueType: 'food_missing_item', liableParty: 'shipper',
     refund: { amount: 45000, route: 'wallet' }, deduction: { amount: 45000, from: 'shipper' },
-    penalty: { level: 'suspend_until_fine', fineAmount: 999999 },
-    citations: ['DT-12.1', 'DT-6.4'], autoApply: true,
-    customerMessage: 'CRABOR xác minh giao thiếu và đã hoàn 45.000đ theo Điều 12.1.', reasoning: 'Ảnh hộp đồ thiếu một phần.',
+    penalty: { level: 'fine_fraud', fineAmount: 999999 },
+    citations: ['DT-7.4', 'DT-6.4'], autoApply: true,
+    customerMessage: 'CRABOR xác minh giao thiếu và đã hoàn 45.000đ.', reasoning: 'Ảnh giao hàng bị chỉnh sửa, không khớp mốc thời gian.',
   });
   const row = await service.createCase({ text: 'Shipper giao thiếu 1 phần cơm gà', orderId: 'ORD-1', customerId: 'u1' });
   assert.notEqual(row.status, 'resolved', 'chưa giải trình thì chưa phạt ngay');
@@ -364,20 +364,20 @@ test('shipper nộp ảnh giao thiếu: agent phạt 500k (DT-12.1), tạm dừn
   });
   assert.equal(after.status, 'resolved');
   assert.equal(repos.db.wallets['user:u1'], 45000);
-  const pen = repos.db.penalties.find((p) => p.level === 'suspend_until_fine');
-  assert.ok(pen, 'phải có phạt suspend_until_fine');
-  assert.equal(pen.fineAmount, 500000, 'mức phạt chốt 500.000đ bất chấp agent đề xuất khác');
-  const fine = repos.db.deductions.find((d) => d.status === 'pending' && d.ownerType === 'shipper');
-  assert.ok(fine && fine.amount === 500000, 'phải ghi sổ phạt chờ nộp');
-  assert.equal(repos.db.shippers[0].finePending, 500000);
+  const pen = repos.db.penalties.find((p) => p.level === 'fine_fraud');
+  assert.ok(pen, 'phải có phạt fine_fraud');
+  assert.equal(pen.fineAmount, 10400, '8% của giá trị đơn 130.000đ, bất chấp agent đề xuất khác');
+  const fine = repos.db.deductions.find((d) => d.status === 'pending' && d.ownerType === 'shipper' && d.amount === 10400);
+  assert.ok(fine, 'phải ghi sổ phạt chờ nộp');
+  assert.equal(repos.db.shippers[0].finePending, 10400);
 });
 
-test('ảnh chứng minh khách gian dối: bác khiếu nại, khóa COD 30 ngày (PL-IX-3)', async () => {
+test('ảnh chứng minh khách gian dối: bác khiếu nại, khóa COD 30 ngày (PL-IX-4)', async () => {
   const { repos, service } = worldWithAgent({
     issueType: 'food_missing_item', liableParty: 'customer',
     refund: { amount: 0, route: 'none' }, deduction: { amount: 0, from: 'none' },
     penalty: { level: 'none' }, customerPenalty: { action: 'block_cod', days: 30 },
-    citations: ['PL-IX-3', 'PL-VIII-2'], autoApply: true,
+    citations: ['PL-IX-4', 'PL-VIII-2'], autoApply: true,
     customerMessage: 'CRABOR đã đối chiếu ảnh giao hàng: đơn giao đủ món. Khiếu nại bị bác theo PL-VIII-2.',
     reasoning: 'Ảnh giao hàng đủ 2 phần cơm, niêm phong nguyên vẹn.',
   });
@@ -393,13 +393,11 @@ test('ảnh chứng minh khách gian dối: bác khiếu nại, khóa COD 30 ng�
   assert.ok(repos.db.customers[0].codBlockedUntil, 'khách bị khóa COD tạm thời');
 });
 
-test('khách đang bị khóa khiếu nại (PL-IX-3) gửi khiếu nại mới bị chặn 403', async () => {
+test('khách bị khóa COD vẫn gửi khiếu nại được (Phần IX: vẫn tiếp nhận, xử lý khiếu nại)', async () => {
   const { repos, service } = makeWorld();
-  repos.db.customers[0].complaintBlockedUntil = new Date(T0.getTime() + 10 * 86400e3);
-  await assert.rejects(
-    () => service.createCase({ text: 'Đơn thiếu món', orderId: 'ORD-1', customerId: 'u1' }),
-    (e) => e.status === 403,
-  );
+  repos.db.customers[0].codBlockedUntil = new Date(T0.getTime() + 10 * 86400e3);
+  const row = await service.createCase({ text: 'Đơn thiếu món', orderId: 'ORD-1', customerId: 'u1' });
+  assert.ok(row.caseId, 'khiếu nại vẫn được tiếp nhận dù đang bị khóa COD');
 });
 
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────

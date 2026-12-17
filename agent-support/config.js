@@ -38,13 +38,14 @@ const config = {
   repeatSuspendAt: num(process.env.SUPPORT_REPEAT_SUSPEND_AT, 5),
   suspendHours: num(process.env.SUPPORT_SUSPEND_HOURS, 24),
 
-  // Phạt vi phạm đã xác minh bằng bằng chứng (DT-12.1): tạm ngưng nhận đơn
-  // đến khi nộp đủ thay vì theo giờ. Số tiền cố định theo điều khoản, agent
-  // không tự đặt mức phạt.
-  fineAmount: num(process.env.SUPPORT_FINE_AMOUNT, 500000),
+  // Phạt gian dối khi giải quyết khiếu nại (Điều 6.5 Thỏa thuận Đối tác,
+  // Điều 7.4 Thỏa thuận Shipper, Phần IX Chính sách): % giá trị đơn hàng bị
+  // khiếu nại (gồm tiền hàng + phí giao hàng). Backend tự tính theo tỷ lệ
+  // này — agent không tự đặt mức phạt.
+  fraudFinePct: num(process.env.SUPPORT_FRAUD_FINE_PCT, 8),
 
   // Khách bị xác minh khiếu nại gian dối (bằng chứng chứng minh ngược lại):
-  // tạm khóa khiếu nại tự động + thanh toán COD trong số ngày này (PL-IX-3).
+  // tạm khóa COD trong số ngày này, khiếu nại vẫn được tiếp nhận (PL-IX-4).
   fraudBlockDays: num(process.env.SUPPORT_FRAUD_BLOCK_DAYS, 30),
 
   // Giá trị quy đổi khi khách không khai được giá trị đồ (giặt là/dọn nhà)

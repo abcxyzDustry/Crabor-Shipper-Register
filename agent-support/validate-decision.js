@@ -11,11 +11,11 @@ const { CLAUSES, ISSUES, ISSUE_LABELS } = require('./policy-book');
 
 const LIABLE = ['partner', 'shipper', 'customer', 'none'];
 const ROUTES = ['wallet', 'original_method', 'none'];
-const PENALTIES = ['none', 'reminder', 'warning', 'suspend_24h', 'suspend_review', 'suspend_until_fine'];
+const PENALTIES = ['none', 'reminder', 'warning', 'suspend_24h', 'suspend_review', 'fine_fraud'];
 const PENALTY_LABEL = {
   none: 'không xử lý', reminder: 'nhắc nhở', warning: 'cảnh cáo bằng văn bản',
   suspend_24h: 'tạm ngưng nhận đơn 24 giờ', suspend_review: 'tạm ngưng để xác minh',
-  suspend_until_fine: 'tạm ngưng nhận đơn đến khi nộp đủ phạt',
+  fine_fraud: 'phạt vi phạm do gian dối bằng chứng',
 };
 
 const int = (v) => {
@@ -109,20 +109,23 @@ function validateDecision(raw, ctx) {
     level = 'warning';
     notes.push('tam_ngung_bi_ha_do_thieu_bang_chung');
   }
-  // Phạt nộp tiền (DT-12.1): chỉ khi có bằng chứng đã đối chiếu; mức phạt cố
-  // định theo điều khoản — backend chốt, không tin con số agent đề xuất.
+  // Phạt gian dối khi giải quyết khiếu nại (Điều 6.5/7.4, Phần IX): backend tự
+  // tính = % giá trị đơn bị khiếu nại (gồm tiền hàng + phí giao) theo cấu hình
+  // — không tin con số agent đề xuất.
   let fineAmount = 0;
-  if (level === 'suspend_until_fine') {
-    if (!hasEvidence) {
+  if (level === 'fine_fraud') {
+    const pct = Math.min(100, Math.max(0, Number(config.fraudFinePct) || 8));
+    const computed = orderCap > 0 ? Math.round(orderCap * pct / 100) : 0;
+    if (!hasEvidence || computed <= 0) {
       level = 'warning';
-      notes.push('phat_bi_ha_do_thieu_bang_chung');
+      notes.push(!hasEvidence ? 'phat_bi_ha_do_thieu_bang_chung' : 'phat_bi_ha_do_thieu_gia_tri_don');
     } else {
-      fineAmount = Math.max(0, Math.round(Number(config.fineAmount) || 500000));
+      fineAmount = absMax > 0 ? Math.min(computed, absMax) : computed;
     }
   }
   d.penalty = { ...fallback.penalty, level, label: PENALTY_LABEL[level] || level, fineAmount };
 
-  // 5b. Xử lý khách khiếu nại gian dối (PL-IX-3): bằng chứng chứng minh ngược
+  // 5b. Xử lý khách khiếu nại gian dối (PL-IX-4): bằng chứng chứng minh ngược
   // lại khiếu nại (đủ món, khớp thời gian) -> bác khiếu nại (liable customer
   // đã ép hoàn tiền về 0 ở mục 3) và backend khóa COD + khiếu nại tự động.
   const rawCustPenalty = raw && raw.customerPenalty && typeof raw.customerPenalty === 'object'
@@ -153,10 +156,10 @@ function validateDecision(raw, ctx) {
   const autoMax = Number(config.autoRefundMax && config.autoRefundMax[rule.module]) || 0;
   const agentWantsAuto = !!(raw && raw.autoApply);
   const ruleEscalatesAlways = rule.penalty === 'suspend_review' && !hasEvidence && repeat < (config.repeatSuspendAt || 5);
-  // Phạt nộp tiền (DT-12.1) và khóa khách gian dối (PL-IX-3) chỉ tự thi hành
-  // ở giai đoạn đã có giải trình của đối tác/shipper kèm bằng chứng — không
-  // phạt ngay ở lần tiếp nhận đầu tiên.
-  const heavyPenalty = level === 'suspend_until_fine'
+  // Phạt gian dối (Điều 6.5/7.4) và khóa COD khách gian dối (PL-IX-4) chỉ tự
+  // thi hành ở giai đoạn đã có giải trình của đối tác/shipper kèm bằng chứng
+  // — không phạt ngay ở lần tiếp nhận đầu tiên.
+  const heavyPenalty = level === 'fine_fraud'
     || (d.customerPenalty && d.customerPenalty.action === 'block_cod');
   const heavyAllowed = !heavyPenalty || ctx.afterPartnerResponse === true;
   let autoApply = agentWantsAuto && fallback.autoApply !== undefined

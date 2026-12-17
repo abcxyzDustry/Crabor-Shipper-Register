@@ -98,13 +98,6 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       throw new HttpError(403, 'Đơn hàng không thuộc về tài khoản của bạn');
     }
 
-    // Khách đã bị xác minh khiếu nại gian dối (PL-IX-3): tạm khóa khiếu nại tự động
-    if (input.customerId && typeof repos.findCustomer === 'function') {
-      const cust = await repos.findCustomer(input.customerId).catch(() => null);
-      if (cust && cust.complaintBlockedUntil && new Date(cust.complaintBlockedUntil) > at) {
-        throw new HttpError(403, `Tài khoản đang bị tạm khóa khiếu nại đến ${new Date(cust.complaintBlockedUntil).toLocaleDateString('vi-VN')} do khiếu nại gian dối đã xác minh (PL-IX-3).`);
-      }
-    }
 
     const cls = classify({
       text,
@@ -437,9 +430,9 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         message: 'Đề xuất tạm ngưng nhưng thiếu bằng chứng: hạ xuống cảnh cáo, chuyển admin xem xét', at,
       });
     }
-    // Phạt nộp tiền (DT-12.1): mức chốt cố định theo điều khoản/config
-    const fineAmount = effective === 'suspend_until_fine'
-      ? (Number(row.penalty && row.penalty.fineAmount) || Number(config.fineAmount) || 500000)
+    // Phạt gian dối khi giải quyết khiếu nại: mức đã chốt ở validate (8% giá trị đơn)
+    const fineAmount = effective === 'fine_fraud'
+      ? Math.max(0, Number(row.penalty && row.penalty.fineAmount) || 0)
       : 0;
     if (effective !== 'none' && liableOwner && row.penalty && row.penalty.applied) {
       result.penalty = { level: row.penalty.level || effective, applied: true, skipped: true, fineAmount };
@@ -466,7 +459,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         });
         await repos.addEvent({
           caseId, type: 'penalty', actor,
-          message: fineAmount > 0 ? `Áp dụng: ${effective}, phạt ${fineAmount}đ (DT-12.1) - tạm dừng nhận đơn đến khi nộp đủ` : `Áp dụng: ${effective}`,
+          message: fineAmount > 0 ? `Áp dụng: ${effective}, phạt ${fineAmount}đ (gian dối khiếu nại) - tạm dừng nhận đơn đến khi nộp đủ` : `Áp dụng: ${effective}`,
           meta: { restoreAt, fineAmount }, at,
         });
       } catch (e) {
@@ -474,7 +467,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       }
     }
 
-    // 2c2. Khách khiếu nại gian dối đã xác minh (PL-IX-3): khóa COD + khiếu nại tự động
+    // 2c2. Khách khiếu nại gian dối đã xác minh (PL-IX-4): chỉ khóa COD theo thời hạn tương xứng
     const custPen = row.customerPenalty && row.customerPenalty.action === 'block_cod'
       ? row.customerPenalty
       : (row.decision && row.decision.customerPenalty && row.decision.customerPenalty.action === 'block_cod'
@@ -487,7 +480,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         result.customerPenalty = { action: 'block_cod', days: Number(custPen.days) || 30, applied: true };
         await repos.addEvent({
           caseId, type: 'customer_penalized', actor,
-          message: `Khách khiếu nại gian dối đã xác minh (PL-IX-3): tạm khóa COD và khiếu nại tự động ${result.customerPenalty.days} ngày`,
+          message: `Khách khiếu nại gian dối đã xác minh (PL-IX-4): tạm khóa COD ${result.customerPenalty.days} ngày (khiếu nại vẫn được tiếp nhận)`,
           at,
         });
       } catch (e) {
@@ -537,7 +530,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     });
 
     // Có bằng chứng ảnh: đưa toàn bộ hồ sơ (gồm ảnh giải trình) cho agent
-    // đánh giá lại và ra quyết định cuối (DT-6.4, DT-12.1, PL-IX-3). Lỗi ở
+    // đánh giá lại và ra quyết định cuối (DT-6.4, Điều 6.5/7.4, Phần IX). Lỗi ở
     // bước này giữ nguyên trạng thái escalated để admin xử lý tay.
     if (evidenceUrls.length) {
       try {
@@ -786,7 +779,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
       partnerLines.push(`Mức xử lý: ${PENALTY_LABEL_VI[result.penalty.level] || result.penalty.level}.`);
     }
     if (result.penalty && result.penalty.fineAmount > 0) {
-      partnerLines.push(`Khoản phạt ${fmt(result.penalty.fineAmount)} (Điều 12.1): tài khoản tạm dừng nhận đơn mới cho đến khi nộp đủ phạt qua ví hoặc bảng kê đối soát.`);
+      partnerLines.push(`Khoản phạt gian dối khi giải quyết khiếu nại ${fmt(result.penalty.fineAmount)}: tài khoản tạm dừng nhận đơn mới cho đến khi nộp đủ phạt qua ví hoặc bảng kê đối soát.`);
     }
     const partnerSummary = partnerLines.join(' ');
 
@@ -818,7 +811,7 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
 const PENALTY_LABEL_VI = {
   none: 'không xử lý', reminder: 'nhắc nhở', warning: 'cảnh cáo bằng văn bản',
   suspend_24h: 'tạm ngưng nhận đơn 24 giờ', suspend_review: 'tạm ngưng để xác minh',
-  suspend_until_fine: 'tạm ngưng nhận đơn đến khi nộp đủ phạt',
+  fine_fraud: 'phạt vi phạm do gian dối bằng chứng, tạm dừng nhận đơn đến khi nộp đủ',
 };
 
 function fmt(n) { return Number(n || 0).toLocaleString('vi-VN') + 'đ'; }

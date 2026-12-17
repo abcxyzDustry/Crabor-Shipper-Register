@@ -25,8 +25,8 @@ const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + 'đ';
 const BASE_CLAUSES = [
   'DT-3.1', 'DT-3.2', 'DT-3.3', 'DT-3.4', 'DT-6.1', 'DT-6.2', 'DT-6.3', 'DT-6.4',
   'DT-7.1', 'DT-7.2', 'DT-7.3', 'DT-9.1', 'DT-9.2', 'DT-9.3',
-  'DT-11.1', 'DT-12.1',
-  'PL-VII-1', 'PL-VIII-1', 'PL-VIII-2', 'PL-IX-1', 'PL-IX-2', 'PL-IX-3',
+  'DT-11.1', 'DT-6.5', 'DT-7.4',
+  'PL-VII-1', 'PL-VIII-1', 'PL-VIII-2', 'PL-IX-1', 'PL-IX-2', 'PL-IX-3', 'PL-IX-4',
 ];
 
 function clauseBlock(extraIds = []) {
@@ -100,8 +100,8 @@ function buildPrompt(ctx) {
     '- Thiếu căn cứ hoặc thiếu bằng chứng mà quy định yêu cầu bằng chứng: đặt "autoApply": false và nói rõ cần người xem.',
     '- Mất tài sản, ngộ độc, đe dọa, vấn đề pháp lý: luôn "autoApply": false.',
     '- Khi có ảnh bằng chứng đính kèm: hãy xem từng ảnh, đối chiếu số lượng món/đồ trong ảnh với đơn hàng, mốc thời gian trên ảnh (nếu có) với thời điểm lấy/giao hàng. Nêu nhận xét ảnh trong "reasoning".',
-    `- Nếu ảnh chứng minh shipper/đối tác giao thiếu, giao sai hoặc làm hư hỏng: đặt "liableParty" là "shipper"/"partner" tương ứng và "penalty": {"level":"suspend_until_fine","fineAmount":${(config && config.fineAmount) || 500000}} theo DT-12.1 (backend chốt phạt đúng mức này, tạm ngưng nhận đơn đến khi nộp đủ).`,
-    '- Nếu ảnh chứng minh khiếu nại của khách sai sự thật (đủ món, giao đúng, khớp thời gian): đặt "liableParty":"customer", "refund":{"amount":0,"route":"none"}, "deduction":{"amount":0,"from":"none"}, "customerPenalty":{"action":"block_cod","days":30} theo PL-IX-3. Chỉ dùng khi ảnh rõ ràng và đối chiếu được với đơn.',
+    `- Nếu bằng chứng cho thấy đối tác/shipper GIAN DỐI khi giải quyết khiếu nại (ảnh giả/đã chỉnh sửa, báo cáo sai sự thật về việc đã giao/đã thực hiện đơn, che giấu hoặc xóa bằng chứng — đối chiếu ảnh với đơn, thời gian, giải trình): đặt "penalty": {"level":"fine_fraud"} theo Điều 6.5 (đối tác)/7.4 (shipper)/Phần IX Chính sách; backend tự tính mức phạt ${((config && config.fraudFinePct) || 8)}% giá trị đơn bị khiếu nại (gồm tiền hàng + phí giao) cho mỗi lần vi phạm.`,
+    '- Nếu ảnh chứng minh khiếu nại của khách sai sự thật (đủ món, giao đúng, khớp thời gian): đặt "liableParty":"customer", "refund":{"amount":0,"route":"none"}, "deduction":{"amount":0,"from":"none"}, "customerPenalty":{"action":"block_cod","days":<số ngày tương xứng mức độ, mặc định 30>} theo PL-IX-4 (chỉ khóa COD — khiếu nại vẫn được tiếp nhận xử lý). Chỉ dùng khi ảnh rõ ràng và đối chiếu được với đơn.',
     '',
     '[ĐỊNH DẠNG TRẢ VỀ] Chỉ trả về đúng một khối JSON, không thêm chữ nào khác:',
     '{',
@@ -109,7 +109,7 @@ function buildPrompt(ctx) {
     '  "liableParty": "partner" | "shipper" | "customer" | "none",',
     '  "refund": { "amount": <số nguyên đồng>, "route": "wallet" | "original_method" | "none" },',
     '  "deduction": { "amount": <số nguyên đồng>, "from": "partner" | "shipper" | "none" },',
-    '  "penalty": { "level": "none" | "reminder" | "warning" | "suspend_24h" | "suspend_review" | "suspend_until_fine", "fineAmount": <chỉ khi suspend_until_fine> },',
+    '  "penalty": { "level": "none" | "reminder" | "warning" | "suspend_24h" | "suspend_review" | "fine_fraud" },',
     '  "customerPenalty": { "action": "none" | "block_cod", "days": <số ngày khi block_cod, mặc định 30> },',
     '  "citations": ["DT-3.3", "PL-VIII-1"],',
     '  "autoApply": true | false,',

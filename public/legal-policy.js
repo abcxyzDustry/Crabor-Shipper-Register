@@ -650,6 +650,14 @@ window.CRABOR_LEGAL = {
         [
           "p",
           "Áp dụng nguyên tắc: thông báo lý do → cho phép giải trình (trừ trường hợp khẩn cấp/gian lận rõ ràng có bằng chứng) → áp dụng biện pháp tương xứng mức độ vi phạm (cảnh cáo, hạn chế chức năng, tạm khóa, khóa vĩnh viễn). Người dùng/Đối tác/Đối tác Giao hàng có quyền khiếu nại quyết định xử lý theo quy trình tại Phần VII."
+        ],
+        [
+          "p",
+          "Gian dối khi giải quyết khiếu nại (Đối tác Giao hàng và Đối tác): bị xác định cố ý cung cấp bằng chứng giả hoặc đã chỉnh sửa, báo cáo sai sự thật hoặc che giấu, xóa bằng chứng liên quan đến khiếu nại thì, sau khi được thông báo lý do, bằng chứng và có 03 ngày làm việc để phản hồi, bị phạt vi phạm hợp đồng bằng 8% giá trị đơn hàng bị khiếu nại (gồm tiền hàng và phí giao hàng) cho mỗi lần vi phạm. Khoản phạt được khấu trừ vào thu nhập hoặc tiền chưa chi trả, áp dụng trong phạm vi pháp luật cho phép, không phải xử phạt vi phạm hành chính và không loại trừ các biện pháp xử lý khác tại Phần này. Đối tác có quyền khiếu nại quyết định theo Phần VII."
+        ],
+        [
+          "p",
+          "Gian dối khi giải quyết khiếu nại (Người dùng): khiếu nại sai sự thật, cung cấp bằng chứng giả hoặc đã chỉnh sửa, hoặc khai không nhận được hàng, dịch vụ trong khi đã nhận bị xác định có bằng chứng thì sau khi được thông báo và có 03 ngày làm việc giải trình, CRABOR khóa tính năng thanh toán tiền mặt (COD) của Người dùng trong thời hạn tương xứng với mức độ vi phạm, được thông báo cụ thể cho Người dùng. CRABOR vẫn tiếp nhận, xử lý khiếu nại và bảo đảm quyền lợi của Người dùng theo quy định pháp luật; Người dùng có quyền khiếu nại quyết định theo Phần VII."
         ]
       ],
       "sections": []

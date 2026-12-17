@@ -78,7 +78,7 @@ const CLAUSES = {
   'DT-7.3': {
     doc: 'Thỏa thuận hợp tác Đối tác',
     ref: 'Điều 7.3',
-    text: 'Bên A có quyền khấu trừ khoản bồi hoàn nêu trên vào khoản tiền chưa chi trả cho Bên B, sau khi đã đối soát, gửi bảng kê và thông báo cho Bên B. Phần chưa khấu trừ hết, Bên B thanh toán bổ sung.',
+    text: 'Bên A có quyền khấu trừ khoản bồi hoàn nêu trên và khoản phạt vi phạm theo Điều 6.5 vào khoản tiền chưa chi trả cho Bên B, sau khi đã đối soát, gửi bảng kê và thông báo cho Bên B. Phần chưa khấu trừ hết, Bên B thanh toán bổ sung.',
   },
   'DT-9.1': {
     doc: 'Thỏa thuận hợp tác Đối tác',
@@ -100,15 +100,25 @@ const CLAUSES = {
     ref: 'Điều 11.1',
     text: 'Bên A có quyền cảnh báo, hạn chế tính năng, tạm ngưng hoặc khóa tài khoản theo mức độ vi phạm, thông báo lý do cho Bên B.',
   },
-  'DT-12.1': {
+  'DT-6.5': {
     doc: 'Thỏa thuận hợp tác Đối tác',
-    ref: 'Điều 12.1',
-    text: 'Trường hợp khiếu nại của Người dùng được xác minh bằng bằng chứng (ảnh giao hàng, ảnh đóng gói, lịch sử đơn) rằng Bên B hoặc Đối tác Giao hàng thực tế giao thiếu, giao sai hoặc làm hư hỏng hàng hóa, Bên A tạm ngưng quyền nhận đơn mới của Bên B và yêu cầu nộp phạt 500.000đ cho mỗi vụ vi phạm đã xác minh. Bên B chỉ được nhận đơn trở lại sau khi đã nộp đủ số tiền phạt. Khoản phạt được khấu trừ từ số dư ví và/hoặc thu qua bảng kê đối soát kế tiếp theo Điều 7.3.',
+    ref: 'Điều 6.5',
+    text: 'Gian dối khi giải quyết khiếu nại: Bên B cố ý cung cấp ảnh, chứng từ, tin nhắn hoặc đánh giá giả hoặc đã chỉnh sửa, khai sai sự thật về việc đã thực hiện đơn, về tình trạng hàng hóa/dịch vụ, hoặc che giấu, xóa bỏ bằng chứng liên quan đến khiếu nại. Sau khi được thông báo kèm lý do, bằng chứng và có 03 ngày làm việc để phản hồi, nếu vẫn xác định có gian dối thì Bên B chịu khoản phạt vi phạm bằng 8% giá trị đơn hàng bị khiếu nại (gồm tiền hàng và phí giao hàng) cho mỗi lần vi phạm; Bên A được khấu trừ theo Điều 7.3. Đây là khoản phạt vi phạm hợp đồng do hai bên thỏa thuận, không phải xử phạt vi phạm hành chính; khoản phạt này không loại trừ quyền yêu cầu bồi hoàn theo Điều 7.2 và các biện pháp tại Điều 11.',
+  },
+  'DT-7.4': {
+    doc: 'Thỏa thuận hợp tác Đối tác giao hàng (Shipper)',
+    ref: 'Điều 7.4',
+    text: 'Gian dối khi giải quyết khiếu nại: Bên B cố ý cung cấp bằng chứng giả hoặc đã chỉnh sửa (ảnh, tin nhắn, dữ liệu định vị, xác nhận giao hàng), báo cáo sai sự thật về việc đã giao, đã liên hệ Người dùng hoặc tình trạng đơn hàng, hoặc che giấu, xóa bỏ bằng chứng liên quan đến khiếu nại. Sau khi được thông báo kèm lý do, bằng chứng và có 03 ngày làm việc để phản hồi, nếu vẫn xác định có gian dối thì Bên B chịu khoản phạt vi phạm bằng 8% giá trị đơn hàng bị khiếu nại (gồm tiền hàng và phí giao hàng) cho mỗi lần vi phạm; Bên A được khấu trừ vào thu nhập chưa quyết toán theo Điều 4.4, phần chưa khấu trừ hết Bên B thanh toán bổ sung. Đây là khoản phạt vi phạm hợp đồng do hai bên thỏa thuận, không phải xử phạt vi phạm hành chính; khoản phạt này không loại trừ quyền yêu cầu bồi hoàn theo Điều 6.3 và các biện pháp tại Điều 7.1, Điều 8.2.',
   },
   'PL-IX-3': {
     doc: 'Chính sách nền tảng, Phần IX',
-    ref: 'Xử lý vi phạm, khiếu nại gian dối',
-    text: 'Trường hợp bằng chứng của Đối tác/Đối tác Giao hàng (ảnh lấy hàng, ảnh giao hàng khớp thời gian và số lượng) chứng minh khiếu nại của Người dùng không đúng sự thật, khiếu nại bị bác bỏ và Người dùng bị tạm khóa tính năng khiếu nại tự động cùng phương thức thanh toán tiền mặt (COD) trong 30 ngày. Thời gian áp dụng tính từ ngày quyết định có hiệu lực; tái phạm sẽ tăng thời gian xử lý theo Điều 11.1.',
+    ref: 'Xử lý vi phạm, gian dối khi giải quyết khiếu nại (Đối tác/shipper)',
+    text: 'Đối tác Giao hàng và Đối tác bị xác định cố ý cung cấp bằng chứng giả hoặc đã chỉnh sửa, báo cáo sai sự thật hoặc che giấu, xóa bằng chứng liên quan đến khiếu nại thì, sau khi được thông báo lý do, bằng chứng và có 03 ngày làm việc để phản hồi, bị phạt vi phạm hợp đồng bằng 8% giá trị đơn hàng bị khiếu nại (gồm tiền hàng và phí giao hàng) cho mỗi lần vi phạm. Khoản phạt được khấu trừ vào thu nhập hoặc tiền chưa chi trả, áp dụng trong phạm vi pháp luật cho phép, không phải xử phạt vi phạm hành chính và không loại trừ các biện pháp xử lý khác tại Phần này. Đối tác có quyền khiếu nại quyết định theo Phần VII.',
+  },
+  'PL-IX-4': {
+    doc: 'Chính sách nền tảng, Phần IX',
+    ref: 'Xử lý vi phạm, gian dối khi giải quyết khiếu nại (Người dùng)',
+    text: 'Người dùng khiếu nại sai sự thật, cung cấp bằng chứng giả hoặc đã chỉnh sửa, hoặc khai không nhận được hàng/dịch vụ trong khi đã nhận bị xác định có bằng chứng thì sau khi được thông báo và có 03 ngày làm việc giải trình, CRABOR khóa tính năng thanh toán tiền mặt (COD) của Người dùng trong thời hạn tương xứng với mức độ vi phạm, được thông báo cụ thể cho Người dùng. CRABOR vẫn tiếp nhận, xử lý khiếu nại và bảo đảm quyền lợi của Người dùng theo quy định pháp luật; Người dùng có quyền khiếu nại quyết định theo Phần VII.',
   },
   // Chính sách nền tảng
   'PL-VII-1': {
