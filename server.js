@@ -2416,7 +2416,7 @@ const supportTicketSchema = new mongoose.Schema({
    email:      { type: String, trim: true, lowercase: true },
    role:       { type: String, enum: ['customer','shipper','partner'], default: 'customer' },
   orderId:    { type: String, trim: true },
-  type:       { type: String, enum: ['order_issue','payment','complaint','sos','other'], default: 'other' },
+  type:       { type: String, enum: ['order_issue','payment','complaint','sos','other','faq_question'], default: 'other' },
   message:    { type: String, required: true, trim: true, maxlength: 1000 },
   status:     { type: String, enum: ['open','in_progress','resolved'], default: 'open' },
   priority:   { type: String, enum: ['low','medium','high','urgent'], default: 'medium' },
@@ -6138,7 +6138,9 @@ app.post("/api/support", async (req, res) => {
       userId: req.session.userId || req.session.shipperId || req.session.partnerId || null,
       phone, email: mail || undefined,
       role: role||"customer",
-      orderId, type: type||"other", message,
+      orderId, type: type||"other",
+      // Schema giới hạn message 1000 ký tự — câu hỏi FAQ kèm thông tin tài khoản có thể dài hơn
+      message: type === 'faq_question' ? String(message).slice(0, 1000) : message,
       priority: type === "sos" ? "urgent" : "medium",
     });
     // Notify admin realtime
