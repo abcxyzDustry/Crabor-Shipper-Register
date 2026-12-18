@@ -6167,38 +6167,8 @@ app.post("/api/support", async (req, res) => {
     const isConsultation = !!mail && type !== 'sos'
       && (isFaqQuestion || /qua landing page\./.test(message) || /^\[/.test(message));
     if (isFaqQuestion) {
-      const owner = req.session.shipperId
-        ? { t: 'shipper', id: req.session.shipperId }
-        : req.session.partnerId
-          ? { t: 'partner', id: req.session.partnerId }
-          : req.session.userId
-            ? { t: 'user', id: req.session.userId }
-            : null;
-      const faqRole = role || 'customer';
-      const faqMail = mail;
-      const faqName = name;
-      const faqMessage = message;
-      const faqTicketId = ticket._id;
-      setTimeout(async () => {
-        try {
-          const replyText = await composeConsultationReply({ role: faqRole, name: faqName, message: faqMessage });
-          if (!replyText) return;
-          await SupportTicket.findByIdAndUpdate(faqTicketId, { aiReply: replyText }).catch(() => {});
-          if (owner) {
-            await notifyUser(owner.t, owner.id, {
-              type: 'support', title: 'CRABOR đã phản hồi câu hỏi của bạn',
-              body: replyText.slice(0, 300), ref: String(faqTicketId), refModule: 'faq',
-            }).catch(() => {});
-          }
-          if (faqMail) {
-            try {
-              await deliverMail(MailTpl.consultationReplyEmail({ to: faqMail, name: faqName, role: faqRole, bodyText: replyText }));
-            } catch (e) { console.error('[FAQ] gửi mail trả lời lỗi:', e.message); }
-          }
-        } catch (e) {
-          console.error('[FAQ] agent trả lời lỗi:', e.message);
-        }
-      }, 60000);
+      // Câu trả lời do sweeper xử lý sau ~1 phút (processPendingFaqQuestions
+      // bên dưới) — job nằm trong DB nên restart server không mất việc.
       return res.json({
         success: true, ticketId: ticket._id, mailed: false,
         message: 'Đã gửi câu hỏi. CRABOR sẽ phản hồi trong ít phút.',
@@ -6460,6 +6430,54 @@ async function composeConsultationReply({ role, name, message }) {
   if (text.length < 40) return null;
   return text.slice(0, 4000);
 }
+
+// Quét ticket FAQ trong app đã chờ đủ ~1 phút mà chưa có câu trả lời:
+// agent soạn trả lời theo thỏa thuận, lưu aiReply, bắn chuông cho người hỏi
+// và gửi bản sao qua email (nếu có). Chạy định kỳ + ngay khi khởi động nên
+// không mất việc khi server restart giữa chừng.
+const faqInFlight = new Set();
+async function processPendingFaqQuestions() {
+  try {
+    const cutoff = new Date(Date.now() - 55000);
+    const since = new Date(Date.now() - 24 * 3600e3);
+    const pending = await SupportTicket.find({
+      type: 'faq_question', createdAt: { $lte: cutoff, $gte: since },
+      $or: [{ aiReply: null }, { aiReply: '' }, { aiReply: { $exists: false } }],
+    }).sort({ createdAt: 1 }).limit(5).lean();
+    for (const t of pending) {
+      const key = String(t._id);
+      if (faqInFlight.has(key)) continue;
+      faqInFlight.add(key);
+      try {
+        const nameMatch = String(t.message || '').match(/Họ tên:\s*([^\n]+)/);
+        const faqName = nameMatch ? nameMatch[1].trim() : '';
+        const replyText = await composeConsultationReply({ role: t.role || 'customer', name: faqName, message: t.message });
+        if (!replyText) continue;
+        await SupportTicket.findByIdAndUpdate(t._id, { aiReply: replyText });
+        const ownerType = t.role === 'shipper' ? 'shipper' : t.role === 'partner' ? 'partner' : 'user';
+        if (t.userId) {
+          await notifyUser(ownerType, t.userId, {
+            type: 'support', title: 'CRABOR đã phản hồi câu hỏi của bạn',
+            body: replyText.slice(0, 300), ref: String(t._id), refModule: 'faq',
+          }).catch(() => {});
+        }
+        if (t.email) {
+          try {
+            await deliverMail(MailTpl.consultationReplyEmail({ to: t.email, name: faqName, role: t.role || 'customer', bodyText: replyText }));
+          } catch (e) { console.error('[FAQ] gửi mail trả lời lỗi:', e.message); }
+        }
+      } catch (e) {
+        console.error('[FAQ] sweeper lỗi ticket', key, e.message);
+      } finally {
+        faqInFlight.delete(key);
+      }
+    }
+  } catch (e) {
+    console.error('[FAQ] sweeper lỗi:', e.message);
+  }
+}
+setInterval(() => { processPendingFaqQuestions().catch(() => {}); }, 20000);
+processPendingFaqQuestions().catch(() => {});
 
 function buildAgentReply(out) {
   const d = out || {};
