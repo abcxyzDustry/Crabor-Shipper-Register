@@ -11,7 +11,7 @@ const assert = require('node:assert');
 const baseConfig = require('../config');
 const { createService } = require('../service');
 const { createRoutes } = require('../routes');
-const { askAgent, extractText, buildConsultationPrompt } = require('../agent-bridge');
+const { askAgent, extractText, buildConsultationPrompt, nextDailyResetAfter } = require('../agent-bridge');
 const { validateDecision } = require('../validate-decision');
 const { createFakeRepos } = require('./fakes');
 
@@ -458,6 +458,15 @@ test('prompt tư vấn khách: nêu rõ app chưa lên kho ứng dụng, mốc 2
   // và không in URL /register trong dữ liệu của khách.
   assert.match(p, /không hướng khách hàng vào trang đó/);
   assert.ok(!p.includes('/register'), 'prompt khách không được chứa URL /register');
+});
+
+test('reset quota ngày: mốc 08:00 giờ Hà Nội (UTC+7)', () => {
+  // 07:30 Hà Nội (00:30Z) -> reset hôm nay 08:00 Hà Nội (01:00Z)
+  assert.equal(nextDailyResetAfter(Date.UTC(2026, 11, 18, 0, 30)), Date.UTC(2026, 11, 18, 1, 0));
+  // Đúng 08:00 Hà Nội -> reset ngày mai
+  assert.equal(nextDailyResetAfter(Date.UTC(2026, 11, 18, 1, 0)), Date.UTC(2026, 11, 19, 1, 0));
+  // 22:00 Hà Nội (15:00Z) -> reset ngày mai 08:00 Hà Nội
+  assert.equal(nextDailyResetAfter(Date.UTC(2026, 11, 18, 15, 0)), Date.UTC(2026, 11, 19, 1, 0));
 });
 
 // ── 5. Phiên viewer không qua được cổng quyết định ───────────────

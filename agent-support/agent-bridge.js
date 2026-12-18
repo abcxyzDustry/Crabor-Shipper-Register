@@ -214,13 +214,27 @@ async function resolveConversationId(agent, doFetch, signal) {
 }
 
 // ── Pool tài khoản luân phiên ────────────────────────────────────
-// Mỗi tài khoản Base44 có quota tin nhắn theo ngày: hết quota
-// (CreditsExhaustedError) hoặc token của tài khoản đó lỗi (401/403) thì
-// bridge tự chuyển tài khoản kế tiếp trong cùng một lần gọi. Tài khoản đã
-// hết credit bị xếp xuống cuối danh sách thử (khởi động lại tiến trình
-// hoặc qua ngày mới, thứ tự xoay vòng tự đưa nó lên đầu trở lại).
-const exhaustedAgents = new Set();
+// Mỗi tài khoản Base44 có quota 5 credit/ngày (trừ vào hạn mức 25/tháng,
+// reset 08:00 giờ Hà Nội): hết quota ngày (CreditsExhaustedError) hoặc token
+// lỗi (401/403) thì bridge tự chuyển tài khoản kế tiếp trong cùng một lần
+// gọi. Tài khoản đã hết credit trong ngày bị xếp xuống cuối danh sách thử
+// và tự trở lại đầu danh sách sau mốc reset 08:00 hôm sau.
+const exhaustedAgents = new Map(); // apiUrl -> thời điểm hết credit (ms)
 let rotationCursor = 0;
+
+// Mốc reset quota ngày tiếp theo (08:00 Asia/Ho_Chi_Minh, UTC+7 không DST)
+function nextDailyResetAfter(ts) {
+  const HANOI_OFFSET = 7 * 3600e3;
+  const d = new Date(ts + HANOI_OFFSET);
+  const resetToday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 0, 0) - HANOI_OFFSET;
+  return resetToday > ts ? resetToday : resetToday + 86400e3;
+}
+
+function pruneExhausted(nowMs = Date.now()) {
+  for (const [url, at] of [...exhaustedAgents.entries()]) {
+    if (nextDailyResetAfter(at) <= nowMs) exhaustedAgents.delete(url);
+  }
+}
 
 function isCreditsError(err) {
   const m = String((err && err.message) || '');
@@ -344,7 +358,8 @@ async function askAgent({ prompt, config, fetchImpl, logger, fileSources = [] })
   if (!pool.length) throw new Error('Chưa cấu hình SUPERAGENT_API_URL / SUPERAGENT_API_KEY');
 
   // Thứ tự thử: xoay vòng điểm bắt đầu để chia tải giữa các tài khoản;
-  // tài khoản đã hết credit trong tiến trình này xếp cuối.
+  // tài khoản hết credit trong ngày xếp cuối (tự trở lại sau mốc 08:00).
+  pruneExhausted();
   const start = rotationCursor % pool.length;
   rotationCursor += 1;
   const rotated = [...pool.slice(start), ...pool.slice(0, start)];
@@ -361,7 +376,7 @@ async function askAgent({ prompt, config, fetchImpl, logger, fileSources = [] })
       return { ...out, ms: Date.now() - started, agentUrl: agent.apiUrl };
     } catch (e) {
       lastErr = e;
-      if (isCreditsError(e)) exhaustedAgents.add(agent.apiUrl);
+      if (isCreditsError(e)) exhaustedAgents.set(agent.apiUrl, Date.now());
       if (!isRotatableError(e) || ordered.length === 1) {
         if (logger) logger.warn('[Support Agent] gọi Superagent lỗi: ' + e.message);
         throw e;
@@ -445,4 +460,4 @@ function buildConsultationPrompt({ role = 'customer', name = '', note = '', base
   ].join('\n');
 }
 
-module.exports = { buildPrompt, parseDecision, extractText, askAgent, createAgentDecider, buildConsultationPrompt, BASE_CLAUSES };
+module.exports = { buildPrompt, parseDecision, extractText, askAgent, createAgentDecider, buildConsultationPrompt, nextDailyResetAfter, BASE_CLAUSES };
