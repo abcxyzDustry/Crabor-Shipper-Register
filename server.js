@@ -1541,8 +1541,9 @@ io.on("connection", (socket) => {
     socket.join("shipper_broadcast");
   });
 
-  // Partner join room riêng
-  socket.on("join_partner", (partnerId) => {
+  // Partner join room riêng (+ các phòng của hồ sơ cùng SĐT để chuông realtime
+  // không mất thông báo của module còn lại, vd đơn đồ ăn khi phiên ở giặt là)
+  socket.on("join_partner", async (partnerId) => {
     if (partnerId) {
       if (!socketOwnsId(socket, partnerId)) {
         socket.emit("error_msg", "Không có quyền vào phòng này");
@@ -1550,6 +1551,24 @@ io.on("connection", (socket) => {
       }
       socket.join(`partner_${partnerId}`);
       console.log(`🏪 Partner ${partnerId} joined room`);
+      try {
+        let phone = null;
+        for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
+          if (!M) continue;
+          const d = await M.findById(partnerId).select('phone').lean().catch(() => null);
+          if (d && d.phone) { phone = d.phone; break; }
+        }
+        if (phone) {
+          for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
+            if (!M) continue;
+            const docs = await M.find({ phone }).select('_id').lean().catch(() => []);
+            for (const d of docs || []) {
+              const room = `partner_${d._id}`;
+              if (room !== `partner_${partnerId}`) socket.join(room);
+            }
+          }
+        }
+      } catch (_) {}
     }
   });
 
@@ -7488,6 +7507,33 @@ function getWalletOwner(req) {
   return null;
 }
 
+// Partner cùng SĐT đăng ký nhiều module (đồ ăn + giặt là...): chuông gộp
+// thông báo của MỌI hồ sơ cùng SĐT để không mất thông báo của module còn lại
+// khi phiên đăng nhập rơi vào một module (vd giặt là).
+async function partnerSiblingOwnerIds(req, owner) {
+  if (!owner || owner.type !== 'partner') return owner ? [owner.id] : [];
+  let phone = req.session.userPhone;
+  if (!phone) {
+    for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
+      if (!M) continue;
+      const d = await M.findById(owner.id).select('phone').lean().catch(() => null);
+      if (d && d.phone) { phone = d.phone; break; }
+    }
+  }
+  if (!phone) return [owner.id];
+  const ids = [];
+  for (const M of [FoodPartner, GiatLa, GiupViec, ChinaShop, RideDriver]) {
+    if (!M) continue;
+    const docs = await M.find({ phone }).select('_id').lean().catch(() => []);
+    for (const d of docs || []) {
+      const s = String(d._id);
+      if (!ids.includes(s)) ids.push(s);
+    }
+  }
+  if (!ids.includes(String(owner.id))) ids.push(String(owner.id));
+  return ids;
+}
+
 // Giữ đúng 1 role duy nhất trong session để tránh nhầm lẫn ví giữa 3 app
 // (1 SĐT đăng ký cả customer + shipper + partner dùng chung cookie → session cũ không được giữ role khác)
 function pruneSessionRoles(req, keepRole) {
@@ -7502,7 +7548,12 @@ app.get("/api/notifications/my", async (req, res) => {
   try {
     const owner = getWalletOwner(req);
     if (!owner) return res.status(401).json({ success: false });
-    const notifs = await Notification.find({ ownerId: owner.id, ownerType: owner.type }).sort({ createdAt: -1 }).limit(100).lean();
+    const siblingIds = await partnerSiblingOwnerIds(req, owner);
+    const notifs = await Notification.find(
+      owner.type === 'partner'
+        ? { ownerId: { $in: siblingIds }, ownerType: 'partner' }
+        : { ownerId: owner.id, ownerType: owner.type },
+    ).sort({ createdAt: -1 }).limit(100).lean();
     const unread = notifs.filter(n => !n.read).length;
     res.json({ success: true, notifications: notifs, unread });
   } catch (err) { res.status(500).json({ success: false, message: publicError(err) }); }
@@ -7513,9 +7564,13 @@ app.post("/api/notifications/read", async (req, res) => {
   try {
     const owner = getWalletOwner(req);
     if (!owner) return res.status(401).json({ success: false });
+    const siblingIds = await partnerSiblingOwnerIds(req, owner);
+    const ownerFilter = owner.type === 'partner'
+      ? { ownerId: { $in: siblingIds }, ownerType: 'partner' }
+      : { ownerId: owner.id, ownerType: owner.type };
     const { id } = req.body || {};
-    if (id) await Notification.updateOne({ _id: id, ownerId: owner.id, ownerType: owner.type }, { $set: { read: true } });
-    else await Notification.updateMany({ ownerId: owner.id, ownerType: owner.type, read: false }, { $set: { read: true } });
+    if (id) await Notification.updateOne({ _id: id, ...ownerFilter }, { $set: { read: true } });
+    else await Notification.updateMany({ ...ownerFilter, read: false }, { $set: { read: true } });
     res.json({ success: true });
   } catch (err) { res.status(500).json({ success: false, message: publicError(err) }); }
 });
@@ -7525,7 +7580,12 @@ app.get("/api/notifications/unread-count", async (req, res) => {
   try {
     const owner = getWalletOwner(req);
     if (!owner) return res.json({ success: true, count: 0 });
-    const count = await Notification.countDocuments({ ownerId: owner.id, ownerType: owner.type, read: false });
+    const siblingIds = await partnerSiblingOwnerIds(req, owner);
+    const count = await Notification.countDocuments(
+      owner.type === 'partner'
+        ? { ownerId: { $in: siblingIds }, ownerType: 'partner', read: false }
+        : { ownerId: owner.id, ownerType: owner.type, read: false },
+    );
     res.json({ success: true, count });
   } catch (err) { res.status(500).json({ success: false, message: publicError(err) }); }
 });
@@ -13863,15 +13923,27 @@ app.post("/api/partner/login", async (req, res) => {
       { model: RideDriver, module: "ride_driver" },
     ];
     const bcrypt = require("bcryptjs");
+    // Cùng SĐT có thể có nhiều hồ sơ module (đồ ăn + giặt là...): thu thập MỌI
+    // hồ sơ khớp mật khẩu rồi ƯU TIÊN FoodPartner — trước đây trả ngay hồ sơ
+    // đầu tiên khớp (giặt là) khiến phiên rơi vào giặt là, chuông partner chỉ
+    // thấy thông báo giặt và mất thông báo đơn đồ ăn.
+    const candidates = [];
     for (const { model, module } of models) {
       const p = await model.findOne(query);
-      if (p) {
-        if (!p.password) {
-          await bcrypt.compare(String(password), dummyHash()).catch(() => false);
-          return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
-        }
-        const ok = await bcrypt.compare(password, p.password);
-        if (!ok) return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
+      if (!p || !p.password) continue;
+      const ok = await bcrypt.compare(password, p.password).catch(() => false);
+      if (ok) candidates.push({ p, module });
+    }
+    if (!candidates.length) {
+      await bcrypt.compare(String(password), dummyHash()).catch(() => false);
+      return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
+    }
+    const chosen = candidates.find((c) => c.module === 'food_partner' && !['suspended', 'rejected'].includes(c.p.status))
+      || candidates.find((c) => !['suspended', 'rejected'].includes(c.p.status))
+      || candidates[0];
+    const p = chosen.p;
+    const module = chosen.module;
+    {
         if (p.status === 'suspended') {
           return res.status(403).json({ success: false, status: 'suspended', message: "Tài khoản đang bị tạm khoá. Vui lòng liên hệ hỗ trợ." });
         }
@@ -13906,10 +13978,7 @@ app.post("/api/partner/login", async (req, res) => {
           module,
           cookie: cookieStr,
         });
-      }
     }
-    await bcrypt.compare(String(password), dummyHash()).catch(() => false);
-    return res.status(401).json({ success: false, message: "Thông tin đăng nhập không đúng" });
   } catch (err) {
     console.error('[ERR cleaning]', err.message);
     res.status(500).json({ success: false, message: 'Loi server noi bo' });
