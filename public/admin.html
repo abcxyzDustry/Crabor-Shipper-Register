@@ -4569,8 +4569,17 @@ async function loadViewerAccounts() {
         <span>${a.status === 'active' ? '🟢 Đang hoạt động' : '⚪ Đã hết hạn'}</span>
         <span style="color:var(--muted);font-size:.78rem">Hết hạn: ${a.expiresAt ? fmtDate(a.expiresAt) : '—'}</span>
         <span style="color:var(--muted);font-size:.78rem">Đăng nhập lần cuối: ${a.lastLogin ? fmtDate(a.lastLogin) : 'chưa đăng nhập'}</span>
+        <button class="act-btn" onclick="deleteViewerAccount('${a._id}','${esc(a.username || '')}')" style="font-size:.72rem;padding:4px 10px;color:#e74c3c;border-color:#e74c3c;margin-left:auto" title="Xoá tài khoản Bộ Công Thương này">🗑️ Xoá</button>
       </div>`).join('') : '<div style="color:var(--muted);font-size:.82rem">Chưa có tài khoản Bộ Công Thương nào.</div>');
   } catch (e) { el.innerHTML = `<div style="color:var(--coral);font-size:.82rem">❌ ${esc(e.message)}</div>`; }
+}
+async function deleteViewerAccount(id, username) {
+  if (!confirm('⚠️ XOÁ tài khoản Bộ Công Thương "' + username + '"?\n\nTài khoản sẽ mất hiệu lực ngay và mọi phiên đang mở của tài khoản này bị đăng xuất. Không hoàn tác được.')) return;
+  try {
+    const r = await apiFetch('/api/admin/viewer/accounts/' + encodeURIComponent(id), 'DELETE');
+    if (r.success) { showNotif('🗑️ Đã xoá', 'Tài khoản ' + username + ' đã bị xoá', 'coral'); loadViewerAccounts(); }
+    else showNotif('❌ Lỗi', r.message || 'Không xoá được tài khoản', 'coral');
+  } catch (e) { showNotif('❌ Lỗi', e.message || 'Không xoá được tài khoản', 'coral'); }
 }
 async function rotatePreviewLink() {
   if (!confirm('⚠️ XOAY đường dẫn admin preview?\n\nLink cũ sẽ ngừng hoạt động ngay lập tức. Hãy gửi link mới cho Bộ Công Thương.')) return;

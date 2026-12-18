@@ -7396,11 +7396,22 @@ function rotateSession(req) {
 async function destroyAllSessionsForUser(userId, phone) {
   try {
     const ids = [userId, String(userId)];
+    const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const or = [
       { 'session.userId': { $in: ids } }, { 'session.shipperId': { $in: ids } },
       { 'session.partnerId': { $in: ids } }, { 'session.adminId': { $in: ids } },
     ];
-    if (phone) or.push({ 'session.userPhone': String(phone) });
+    // connect-mongo lưu session dạng CHUỖI JSON trong field `session` — truy vấn
+    // dotted-path ở trên không khớp được. Bổ sung khớp theo nội dung chuỗi
+    // (trước đây hủy phiên khi ban/đổi mật khẩu âm thầm không có tác dụng).
+    for (const field of ['userId', 'shipperId', 'partnerId', 'adminId']) {
+      const pat = ids.map((id) => '"' + field + '":"' + escRe(id) + '"').join('|');
+      if (pat) or.push({ session: { $regex: pat } });
+    }
+    if (phone) {
+      or.push({ 'session.userPhone': String(phone) });
+      or.push({ session: { $regex: '"userPhone":"' + escRe(phone) + '"' } });
+    }
     await mongoose.connection.db.collection('sessions').deleteMany({ $or: or });
   } catch (_) { /* không có collection session thì bỏ qua */ }
 }
@@ -18928,6 +18939,23 @@ app.get('/api/admin/viewer/accounts', adminAuth, async (req, res) => {
       expiredCount: data.filter(d => d.status === 'expired').length,
       previewUrl: pp ? 'https://crabor.asia/' + pp : '',
     });
+  } catch (err) { res.status(500).json({ success: false, message: publicError(err) }); }
+});
+
+// DELETE /api/admin/viewer/accounts/:id — xoá tài khoản Bộ Công Thương
+// (chỉ xoá được tài khoản role viewer; các phiên đang mở của tài khoản này
+// bị đăng xuất ngay lập tức).
+app.delete('/api/admin/viewer/accounts/:id', adminAuth, async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ success: false, message: 'ID tài khoản không hợp lệ' });
+    }
+    const doc = await Admin.findOne({ _id: req.params.id, role: 'viewer' }).select('_id username').lean();
+    if (!doc) return res.status(404).json({ success: false, message: 'Không tìm thấy tài khoản Bộ Công Thương' });
+    await destroyAllSessionsForUser(doc._id, null);
+    await Admin.deleteOne({ _id: doc._id });
+    console.log(`[Viewer] Đã xoá tài khoản viewer ${doc.username} bởi ${req.session?.adminUser || 'admin'}`);
+    res.json({ success: true, message: 'Đã xoá tài khoản ' + doc.username });
   } catch (err) { res.status(500).json({ success: false, message: publicError(err) }); }
 });
 
