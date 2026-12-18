@@ -1018,9 +1018,10 @@ app.use(async (req, res, next) => {
   const isPublicWrite = PUBLIC_WRITE_PREFIXES.some(p => req.path === p || req.path.startsWith(p));
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && !isPublicWrite)
     return res.status(403).json({ success: false, message: 'Tài khoản chỉ xem — không được thao tác' });
-  // Phiên preview theo đường dẫn bí mật: không có tài khoản admin đứng sau,
-  // quyền xem do chính token trên URL đảm bảo (xem route preview ở dưới).
-  if (req.session.previewViewer) return next();
+  // Phiên preview CHƯA đăng nhập (chưa có adminId): cho qua để vào được màn
+  // đăng nhập bằng tài khoản viewer. Phiên đã đăng nhập PHẢI qua kiểm tra
+  // tài khoản còn tồn tại/chưa hết hạn ở dưới — kể cả khi còn cờ previewViewer.
+  if (req.session.previewViewer && !req.session.adminId) return next();
   try {
     const adm = await Admin.findById(req.session.adminId).select('expiresAt').lean();
     if (!adm || (adm.expiresAt && new Date(adm.expiresAt).getTime() <= Date.now())) {
@@ -18826,8 +18827,10 @@ function isAdminRequest(req) {
   // coi là admin cho thao tác ghi — chỉ đọc. Lớp chặn ở guard viewer là chốt
   // chính; đây là lớp dự phòng trong chính hàm xác thực.
   if (req.session?.role === 'viewer' && !['GET', 'HEAD'].includes(req.method)) return false;
-  // Preview chỉ-xem (đường dẫn bí mật): chỉ đọc, không ghi.
-  if (req.session?.previewViewer && (req.method === 'GET' || req.method === 'HEAD')) return true;
+  // LƯU Ý: KHÔNG cho qua chỉ vì cờ previewViewer — cờ đó được set cho MỌI
+  // lượt vào đường dẫn sâu (kể cả chưa đăng nhập) và session mồ côi không
+  // gắn tài khoản nào vẫn còn trong store sau khi xoá hết viewer. Viewer
+  // đăng nhập thật đi qua nhánh adminId bên dưới (đọc được, ghi bị chặn).
   const validKey = process.env.ADMIN_SECRET_KEY || "";
   if (validKey && safeSecretEqual(req.headers["x-admin-key"], validKey)) return true;
   if (req.session && req.session.adminId) return true;
@@ -18953,6 +18956,12 @@ app.delete('/api/admin/viewer/accounts/:id', adminAuth, async (req, res) => {
     const doc = await Admin.findOne({ _id: req.params.id, role: 'viewer' }).select('_id username').lean();
     if (!doc) return res.status(404).json({ success: false, message: 'Không tìm thấy tài khoản Bộ Công Thương' });
     await destroyAllSessionsForUser(doc._id, null);
+    // Dọn luôn session preview mồ côi (chỉ có cờ previewViewer, chưa/không gắn
+    // tài khoản admin nào) tích tụ mỗi lần vào đường dẫn preview.
+    await mongoose.connection.db.collection('sessions').deleteMany({
+      session: { $regex: '"previewViewer":true' },
+      $nor: [{ session: { $regex: '"adminId":"' } }],
+    }).catch(() => {});
     await Admin.deleteOne({ _id: doc._id });
     console.log(`[Viewer] Đã xoá tài khoản viewer ${doc.username} bởi ${req.session?.adminUser || 'admin'}`);
     res.json({ success: true, message: 'Đã xoá tài khoản ' + doc.username });
