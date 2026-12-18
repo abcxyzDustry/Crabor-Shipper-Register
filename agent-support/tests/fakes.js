@@ -116,6 +116,7 @@ function createFakeRepos(seed = {}) {
         && new Date(c.createdAt) >= new Date(since)).length;
     },
     async addEvent(evt) { db.events.push({ ...evt }); return evt; },
+    async listEvents(caseId) { return db.events.filter((e) => String(e.caseId) === String(caseId)); },
 
     async getWalletBalance({ ownerId, ownerType }) {
       return Number(db.wallets[`${ownerType}:${ownerId}`] || 0);

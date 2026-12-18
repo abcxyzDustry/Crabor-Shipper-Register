@@ -1220,6 +1220,27 @@ body{background:var(--bg);color:var(--text);font-family:var(--font-sans);min-hei
           </table>
         </div>
       </div>
+
+      <div class="panel" style="margin-top:16px">
+        <div class="page-header" style="margin-bottom:8px">
+          <div style="font-weight:900;font-size:.95rem">⚖️ Hồ sơ khiếu nại — Support Agent</div>
+          <select class="filter-select" id="caseStatusFilter" onchange="loadSupportCases()">
+            <option value="">Tất cả trạng thái</option>
+            <option value="awaiting_partner">Chờ giải trình</option>
+            <option value="pending_approval">Chờ duyệt</option>
+            <option value="escalated">Đã leo thang</option>
+            <option value="resolved">Đã xử lý</option>
+            <option value="rejected">Đã bác</option>
+          </select>
+          <button class="filter-btn" onclick="loadSupportCases()">↻ Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table class="reg-table">
+            <thead><tr><th>Mã hồ sơ</th><th>Đơn hàng</th><th>Loại khiếu nại</th><th>Bên chịu trách nhiệm</th><th>Hoàn tiền</th><th>Phạt</th><th>Trạng thái</th><th>Ngày gửi</th><th>Thao tác</th></tr></thead>
+            <tbody id="caseTbody"><tr><td colspan="9" style="text-align:center;padding:24px;color:var(--muted)">Nhấn Refresh để tải hồ sơ khiếu nại</td></tr></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ── LEADERBOARD ── -->
@@ -3926,6 +3947,7 @@ function viewTicket(id) {
     </div>
     <hr class="modal-sep"><label class="modal-label">📨 Nội dung đầy đủ</label>
     <pre style="white-space:pre-wrap;word-break:break-word;background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:.85rem;line-height:1.6;max-height:46vh;overflow:auto">${esc(t.message || '—')}</pre>
+    ${(String(t.message || '').match(/^\[(CASE-[A-Z0-9]+)\]/) || [])[1] ? `<button class="modal-save" style="background:linear-gradient(135deg,#8e44ad,#6c3483);margin-bottom:12px" onclick="viewCase('${(String(t.message || '').match(/^\[(CASE-[A-Z0-9]+)\]/) || [])[1]}')">⚖️ Xem hồ sơ agent ${(String(t.message || '').match(/^\[(CASE-[A-Z0-9]+)\]/) || [])[1]} (ảnh bằng chứng + đề xuất xử lý)</button>` : ''}
     ${t.adminNote ? `<label class="modal-label">📝 Ghi chú xử lý</label><div style="font-size:.85rem;margin-bottom:12px">${esc(t.adminNote)}</div>` : ''}
     ${t.adminNote && t.adminNote.includes('[AGENT] NHÁP chờ duyệt:') ? `
       <label class="modal-label">📨 Phản hồi cho khách (nháp của agent — xem kỹ rồi gửi)</label>
@@ -3937,6 +3959,146 @@ function viewTicket(id) {
       <button class="modal-cancel" style="color:#e74c3c;border-color:#e74c3c" onclick="deleteTicket('${t._id}')">🗑️ Xoá ticket</button>
     </div>`;
   document.getElementById('overlay').classList.add('show');
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//   HỒ SƠ KHIẾU NẠI — SUPPORT AGENT (ảnh bằng chứng + đề xuất của agent)
+// ─────────────────────────────────────────────────────────────────────────────
+let _supportCases = [];
+const CASE_STATUS_LABEL = { awaiting_partner:'Chờ giải trình', applying:'Đang xử lý kết quả', auto_applied:'Đã tự xử lý', pending_approval:'Chờ duyệt', escalated:'Đã leo thang', resolved:'Đã xử lý', rejected:'Đã bác', closed:'Đã đóng' };
+const CASE_ISSUE_LABEL = { food_missing_item:'Giao thiếu món', food_wrong_item:'Giao sai món', food_damaged:'Hư hỏng/đổ vỡ', food_late:'Giao muộn', food_safety:'An toàn thực phẩm', food_cold:'Đồ nguội khi tới', laundry_lost_item:'Mất đồ giặt', laundry_damaged:'Hư hỏng đồ giặt', laundry_wrong_item:'Nhầm đồ', cleaning_missing_property:'Mất tài sản', cleaning_damaged_property:'Hư hỏng tài sản', cleaning_not_done:'Chưa dọn đúng gói', ride_late:'Đến muộn', ride_wrong_route:'Đi sai đường', ride_rude:'Thái độ tài xế' };
+const CASE_LIABLE_LABEL = { partner:'Đối tác (quán/tiệm)', shipper:'Shipper', customer:'Khách hàng', none:'Chưa kết luận' };
+const CASE_PENALTY_LABEL = { none:'Không xử lý', reminder:'Nhắc nhở', warning:'Cảnh cáo bằng văn bản', suspend_24h:'Tạm ngưng nhận đơn 24 giờ', suspend_review:'Tạm ngưng để xác minh', fine_fraud:'Phạt gian dối bằng chứng (8% giá trị đơn)' };
+
+async function loadSupportCases() {
+  const tbody = document.getElementById('caseTbody');
+  if (!tbody) return;
+  try {
+    const st = document.getElementById('caseStatusFilter')?.value || '';
+    const qs = '?limit=100' + (st ? '&status=' + encodeURIComponent(st) : '');
+    const r = await apiFetch('/api/agent/support/cases' + qs);
+    if (!r.success) { tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--muted)">Không tải được hồ sơ (' + esc(r.message || 'lỗi') + ')</td></tr>'; return; }
+    _supportCases = r.data || [];
+    if (!_supportCases.length) { tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--muted)">Chưa có hồ sơ khiếu nại nào</td></tr>'; return; }
+    tbody.innerHTML = _supportCases.map(c => {
+      const d = c.decision || {};
+      const refundTxt = c.refund && c.refund.amount > 0 ? (Number(c.refund.amount).toLocaleString('vi-VN') + 'đ' + (c.refund.status ? ' · ' + c.refund.status : '')) : '0đ';
+      const fineTxt = c.penalty && c.penalty.fineAmount > 0 ? (Number(c.penalty.fineAmount).toLocaleString('vi-VN') + 'đ') : '—';
+      return '<tr>'
+        + '<td style="font-family:var(--font-mono);font-size:.78rem">' + esc(c.caseId || '') + '</td>'
+        + '<td style="font-size:.78rem;font-family:var(--font-mono)">' + esc(c.orderId || '—') + '</td>'
+        + '<td style="font-size:.78rem">' + esc(CASE_ISSUE_LABEL[c.issueType] || c.issueType || '—') + '</td>'
+        + '<td style="font-size:.78rem">' + esc(CASE_LIABLE_LABEL[d.liableParty] || d.liableParty || '—') + '</td>'
+        + '<td style="font-size:.78rem">' + esc(refundTxt) + '</td>'
+        + '<td style="font-size:.78rem;color:#c0392b;font-weight:700">' + esc(fineTxt) + '</td>'
+        + '<td><span class="status-pill ' + (c.status === 'resolved' ? 'approved' : c.status === 'rejected' ? 'status-rj' : 'pending') + '">' + esc(CASE_STATUS_LABEL[c.status] || c.status || '—') + '</span></td>'
+        + '<td style="font-size:.78rem;white-space:nowrap">' + (c.createdAt ? fmtDate(c.createdAt) : '—') + '</td>'
+        + '<td style="white-space:nowrap"><button class="act-btn" onclick="viewCase(\'' + esc(c.caseId) + '\')" style="font-size:.72rem;padding:4px 8px">👁 Xem hồ sơ</button></td>'
+        + '</tr>';
+    }).join('');
+  } catch (e) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:24px;color:var(--muted)">Không tải được hồ sơ khiếu nại</td></tr>';
+  }
+}
+
+function caseImgThumbs(urls) {
+  const safe = (urls || []).filter(u => typeof u === 'string' && (/^https?:\/\//i.test(u) || u.startsWith('data:image/')));
+  if (!safe.length) return '<div style="font-size:.85rem;color:var(--muted)">Không có ảnh</div>';
+  return '<div style="display:flex;flex-wrap:wrap;gap:8px">' + safe.map(u =>
+    '<a href="' + esc(u) + '" target="_blank" rel="noopener"><img src="' + esc(u) + '" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:1px solid var(--border)"></a>'
+  ).join('') + '</div>';
+}
+
+async function viewCase(caseId) {
+  try {
+    const r = await apiFetch('/api/agent/support/cases/' + encodeURIComponent(caseId));
+    if (!r.success || !r.data) { showNotif('❌ Lỗi', (r && r.message) || 'Không tải được hồ sơ', 'coral'); return; }
+    const c = r.data;
+    const d = c.decision || {};
+    const partnerImgs = (c.partnerResponse && c.partnerResponse.evidenceUrls) || [];
+    const customerImgs = (c.evidenceUrls || []).filter(u => !partnerImgs.includes(u));
+    const terminal = ['resolved', 'rejected', 'closed'].includes(c.status);
+    const row = (k, v) => '<div class="detail-item"><label>' + k + '</label><div class="val">' + esc(v || '—') + '</div></div>';
+    const cites = (d.citations || []).map(x => typeof x === 'string' ? x : ((x.ref || x.id || '') + (x.doc ? ' (' + x.doc + ')' : ''))).filter(Boolean).join('; ');
+    document.getElementById('modalTitle').textContent = '⚖️ Hồ sơ ' + (c.caseId || '');
+    document.getElementById('modalBody').innerHTML = `
+      <div class="detail-grid">
+        ${row('Mã đơn hàng', c.orderId || '—')}
+        ${row('Loại khiếu nại', (CASE_ISSUE_LABEL[c.issueType] || c.issueType || '—') + ' (' + (c.issueType || '') + ')')}
+        ${row('Mức độ · Độ tin cậy', (c.severity || '—') + ' · ' + (c.confidence || '—'))}
+        ${row('Trạng thái', (CASE_STATUS_LABEL[c.status] || c.status || '—') + ' · Người quyết: ' + (d.by === 'agent' ? 'Support Agent (Superagent)' : d.by === 'engine' ? 'Bộ luật nội bộ' : (d.by || '—')))}
+        ${row('Bên chịu trách nhiệm', CASE_LIABLE_LABEL[d.liableParty] || d.liableParty || '—')}
+        ${row('Ngày gửi', c.createdAt ? fmtDateTime(c.createdAt) : '—')}
+        ${c.partnerDeadline ? row('Hạn giải trình', fmtDateTime(c.partnerDeadline)) : ''}
+        ${c.resolvedAt ? row('Ngày kết thúc', fmtDateTime(c.resolvedAt)) : ''}
+      </div>
+      <hr class="modal-sep"><label class="modal-label">📨 Nội dung khiếu nại của khách</label>
+      <pre style="white-space:pre-wrap;word-break:break-word;background:var(--bg3);border:1px solid var(--border);border-radius:10px;padding:14px;font-size:.85rem;line-height:1.6;max-height:30vh;overflow:auto">${esc(c.text || '—')}</pre>
+      <label class="modal-label">🖼️ Ảnh khách gửi kèm (${customerImgs.length})</label>
+      <div style="margin-bottom:14px">${caseImgThumbs(customerImgs)}</div>
+      <label class="modal-label">🛵 Giải trình của đối tác/shipper</label>
+      ${c.partnerResponse ? `<div style="font-size:.85rem;margin-bottom:10px">${esc(c.partnerResponse.text || '(không có lời giải trình)')}</div>
+      <div style="margin-bottom:14px">${caseImgThumbs(partnerImgs)}</div>` : '<div style="font-size:.85rem;color:var(--muted);margin-bottom:14px">Chưa có giải trình</div>'}
+      <label class="modal-label">🤖 Đề xuất của agent</label>
+      <div class="detail-grid">
+        ${row('Hoàn tiền cho khách', c.refund ? (Number(c.refund.amount || 0).toLocaleString('vi-VN') + 'đ · tuyến ' + (c.refund.route || '—') + ' · trạng thái ' + (c.refund.status || '—')) : '—')}
+        ${row('Khấu trừ bên chịu trách nhiệm', c.deduction ? (Number(c.deduction.amount || 0).toLocaleString('vi-VN') + 'đ từ ' + (CASE_LIABLE_LABEL[c.deduction.from] || c.deduction.from || '—') + ' · ' + (c.deduction.status || '—')) : '—')}
+        ${row('Mức xử lý vi phạm', (CASE_PENALTY_LABEL[c.penalty?.level] || c.penalty?.level || '—') + (c.penalty?.fineAmount > 0 ? ' · phạt ' + Number(c.penalty.fineAmount).toLocaleString('vi-VN') + 'đ' : ''))}
+        ${row('Xử lý khách gian dối', d.customerPenalty && d.customerPenalty.action === 'block_cod' ? ('Khóa COD ' + (d.customerPenalty.days || 30) + ' ngày') : 'Không')}
+        ${row('Tự thi hành', d.autoApply ? 'Có (đủ điều kiện tự áp dụng)' : 'Không (chờ duyệt/giải trình)')}
+      </div>
+      ${d.reasoning ? '<label class="modal-label">🧠 Lý do của agent</label><div style="font-size:.85rem;margin-bottom:12px;white-space:pre-wrap">' + esc(d.reasoning) + '</div>' : ''}
+      ${cites ? '<label class="modal-label">📄 Căn cứ điều khoản</label><div style="font-size:.85rem;margin-bottom:12px">' + esc(cites) + '</div>' : ''}
+      ${(d.guardNotes && d.guardNotes.length) ? '<label class="modal-label">🛡️ Chốt an toàn đã áp</label><div style="font-size:.85rem;margin-bottom:12px">' + esc(d.guardNotes.join(', ')) + '</div>' : ''}
+      ${d.customerMessage ? '<label class="modal-label">📨 Lời nhắn agent gửi khách</label><div style="font-size:.85rem;margin-bottom:12px;white-space:pre-wrap">' + esc(d.customerMessage) + '</div>' : ''}
+      ${c.adminDecision ? '<label class="modal-label">👤 Quyết định của người duyệt</label><div style="font-size:.85rem;margin-bottom:12px">' + esc(c.adminDecision.action + ' · bởi ' + (c.adminDecision.by || '') + (c.adminDecision.note ? ' · ' + c.adminDecision.note : '')) + '</div>' : ''}
+      ${(c.events && c.events.length) ? '<label class="modal-label">🕘 Nhật ký xử lý</label>' + c.events.map(e => '<div style="font-size:.8rem;margin-bottom:4px"><b>' + esc(e.type || '') + '</b> · ' + esc(e.actor || '') + ' · ' + (e.createdAt ? fmtDateTime(e.createdAt) : '') + '<br><span style="color:var(--muted)">' + esc(e.message || '') + '</span></div>').join('') : ''}
+      ${!terminal ? `
+      <hr class="modal-sep">
+      <label class="modal-label">👤 Duyệt / sửa quyết định</label>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:10px">
+        <div><label style="font-size:.75rem;color:var(--muted)">Số tiền hoàn (đ)</label><input class="modal-input" id="caseRefundAmt" type="number" value="${Number(c.refund?.amount || 0)}"></div>
+        <div><label style="font-size:.75rem;color:var(--muted)">Khấu trừ (đ)</label><input class="modal-input" id="caseDeductAmt" type="number" value="${Number(c.deduction?.amount || 0)}"></div>
+        <div><label style="font-size:.75rem;color:var(--muted)">Tuyến hoàn</label><select class="modal-input" id="caseRefundRoute">
+          <option value="wallet" ${c.refund?.route === 'wallet' ? 'selected' : ''}>Ví CRABOR</option>
+          <option value="original_method" ${c.refund?.route === 'original_method' ? 'selected' : ''}>Phương thức ban đầu</option>
+          <option value="bnpl" ${c.refund?.route === 'bnpl' ? 'selected' : ''}>Ví Trả Sau (BNPL)</option>
+          <option value="none" ${c.refund?.route === 'none' ? 'selected' : ''}>Không hoàn</option>
+        </select></div>
+      </div>
+      <div style="display:flex;gap:10px">
+        <button class="modal-save" style="flex:1;background:linear-gradient(135deg,#27ae60,#1e8a4d)" onclick="decideCase('${esc(c.caseId)}','approve')">✅ Duyệt áp dụng</button>
+        <button class="modal-save" style="flex:1;background:linear-gradient(135deg,#8e44ad,#6c3483)" onclick="decideCase('${esc(c.caseId)}','modify')">✏️ Áp dụng theo sửa</button>
+        <button class="modal-cancel" style="color:#e74c3c;border-color:#e74c3c" onclick="decideCase('${esc(c.caseId)}','reject')">⛔ Bác khiếu nại</button>
+      </div>` : '<div style="font-size:.85rem;color:var(--muted)">Hồ sơ đã kết thúc — không sửa quyết định được nữa.</div>'}
+    `;
+    document.getElementById('overlay').classList.add('show');
+  } catch (e) {
+    showNotif('❌ Lỗi', e.message || 'Không tải được hồ sơ', 'coral');
+  }
+}
+
+async function decideCase(caseId, action) {
+  if (action === 'reject' && !confirm('Bác khiếu nại này? Khách sẽ không được hoàn tiền theo hồ sơ này.')) return;
+  const body = { action, note: 'Duyệt từ admin desktop' };
+  if (action === 'modify') {
+    body.refundAmount = Number(document.getElementById('caseRefundAmt')?.value || 0);
+    body.deductionAmount = Number(document.getElementById('caseDeductAmt')?.value || 0);
+    body.refundRoute = document.getElementById('caseRefundRoute')?.value || undefined;
+  }
+  try {
+    const r = await apiFetch('/api/agent/support/cases/' + encodeURIComponent(caseId) + '/decide', 'POST', body);
+    if (r.success) {
+      showNotif('✅ Đã áp dụng', 'Hồ sơ ' + caseId + ' đã được xử lý', 'green');
+      closeModal();
+      loadSupportCases();
+      loadSupportTickets();
+    } else {
+      showNotif('❌ Lỗi', r.message || 'Không xử lý được hồ sơ', 'coral');
+    }
+  } catch (e) {
+    showNotif('❌ Lỗi', e.message || 'Không xử lý được hồ sơ', 'coral');
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4440,7 +4602,7 @@ function showPage(key, ev) {
   if (key === 'contracts') loadContracts();
   if (key === 'cocochats') loadCocoChats();
   if (key === 'analytics') loadAdvAnalytics();
-  if (key === 'support') loadSupportTickets();
+  if (key === 'support') { loadSupportTickets(); loadSupportCases(); }
   if (key === 'leaderboard') loadLeaderboard();
   if (key === 'banners') loadActiveBanners();
   if (key === 'users') loadCustomers();

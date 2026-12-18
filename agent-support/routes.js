@@ -95,7 +95,8 @@ function createRoutes({ service, repos, config, io, logger = console }) {
   }));
 
   // GET /api/agent/support/cases?status=&module=&orderId=&limit=
-  router.get('/api/agent/support/cases', agentAuth, wrap(async (req, res) => {
+  // (admin desktop xem bằng phiên đăng nhập admin — adminOrAgent)
+  router.get('/api/agent/support/cases', adminOrAgent, wrap(async (req, res) => {
     const filter = {};
     for (const k of ['status', 'module', 'issueType', 'orderId', 'caseId']) {
       if (req.query[k]) filter[k] = req.query[k];
@@ -106,11 +107,14 @@ function createRoutes({ service, repos, config, io, logger = console }) {
     res.json({ success: true, data, total });
   }));
 
-  // GET /api/agent/support/cases/:id
-  router.get('/api/agent/support/cases/:id', agentAuth, wrap(async (req, res) => {
+  // GET /api/agent/support/cases/:id (kèm nhật ký xử lý cho admin xem)
+  router.get('/api/agent/support/cases/:id', adminOrAgent, wrap(async (req, res) => {
     const row = await repos.getCase(req.params.id);
     if (!row) return res.status(404).json({ success: false, message: 'Không tìm thấy case' });
-    res.json({ success: true, data: row });
+    const events = typeof repos.listEvents === 'function'
+      ? await repos.listEvents(req.params.id).catch(() => [])
+      : [];
+    res.json({ success: true, data: { ...(row.toObject ? row.toObject() : row), events } });
   }));
 
   // POST /api/agent/support/cases/:id/decide  { action: approve|reject|modify, note, refundAmount, deductionAmount }
@@ -149,7 +153,7 @@ function createRoutes({ service, repos, config, io, logger = console }) {
   }));
 
   // GET /api/agent/support/stats
-  router.get('/api/agent/support/stats', agentAuth, wrap(async (req, res) => {
+  router.get('/api/agent/support/stats', adminOrAgent, wrap(async (req, res) => {
     const [open, awaiting, escalated, pending, resolved] = await Promise.all([
       repos.countCases({ status: { $in: ['awaiting_partner', 'auto_applied', 'pending_approval', 'escalated'] } }),
       repos.countCases({ status: 'awaiting_partner' }),

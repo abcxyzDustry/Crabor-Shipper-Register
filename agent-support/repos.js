@@ -106,6 +106,9 @@ function createMongoRepos({ mongoose, models, notifyUser, walletCredit, walletDe
       });
     },
     async addEvent(evt) { return safe(() => SupportCaseEvent.create(evt)); },
+    async listEvents(caseId) {
+      return SupportCaseEvent.find({ caseId }).sort({ createdAt: 1 }).lean();
+    },
 
     // ── Tiền ──────────────────────────────────────────────
     async getWalletBalance({ ownerId, ownerType }) {
