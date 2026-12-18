@@ -6133,7 +6133,10 @@ app.post("/api/support", async (req, res) => {
     }
 
     const ticket = await SupportTicket.create({
-      userId: req.session.userId || null, phone, email: mail || undefined,
+      // Gắn chủ sở hữu theo phiên (customer/shipper/partner) để app tự tra lại
+      // câu trả lời của mình qua /api/support/my (màn hỏi đáp FAQ trong app).
+      userId: req.session.userId || req.session.shipperId || req.session.partnerId || null,
+      phone, email: mail || undefined,
       role: role||"customer",
       orderId, type: type||"other", message,
       priority: type === "sos" ? "urgent" : "medium",
@@ -6156,8 +6159,49 @@ app.post("/api/support", async (req, res) => {
     // Tư vấn trực tiếp từ landing page (form đăng ký data-lead hoặc hộp Trợ giúp):
     // agent đọc ghi chú, đối chiếu thỏa thuận từng vai trò và gửi thư trả lời
     // đúng câu hỏi. Lỗi agent -> rơi về mẫu xác nhận đăng ký cũ bên dưới.
+    // Hỏi đáp FAQ trong app (type='faq_question'): trả lời SAU ~1 phút để trải
+    // nghiệm như nhân viên thật — app poll /api/support/my để lấy aiReply.
+    const isFaqQuestion = type === 'faq_question';
     const isConsultation = !!mail && type !== 'sos'
-      && (/qua landing page\./.test(message) || /^\[/.test(message));
+      && (isFaqQuestion || /qua landing page\./.test(message) || /^\[/.test(message));
+    if (isFaqQuestion) {
+      const owner = req.session.shipperId
+        ? { t: 'shipper', id: req.session.shipperId }
+        : req.session.partnerId
+          ? { t: 'partner', id: req.session.partnerId }
+          : req.session.userId
+            ? { t: 'user', id: req.session.userId }
+            : null;
+      const faqRole = role || 'customer';
+      const faqMail = mail;
+      const faqName = name;
+      const faqMessage = message;
+      const faqTicketId = ticket._id;
+      setTimeout(async () => {
+        try {
+          const replyText = await composeConsultationReply({ role: faqRole, name: faqName, message: faqMessage });
+          if (!replyText) return;
+          await SupportTicket.findByIdAndUpdate(faqTicketId, { aiReply: replyText }).catch(() => {});
+          if (owner) {
+            await notifyUser(owner.t, owner.id, {
+              type: 'support', title: 'CRABOR đã phản hồi câu hỏi của bạn',
+              body: replyText.slice(0, 300), ref: String(faqTicketId), refModule: 'faq',
+            }).catch(() => {});
+          }
+          if (faqMail) {
+            try {
+              await deliverMail(MailTpl.consultationReplyEmail({ to: faqMail, name: faqName, role: faqRole, bodyText: replyText }));
+            } catch (e) { console.error('[FAQ] gửi mail trả lời lỗi:', e.message); }
+          }
+        } catch (e) {
+          console.error('[FAQ] agent trả lời lỗi:', e.message);
+        }
+      }, 60000);
+      return res.json({
+        success: true, ticketId: ticket._id, mailed: false,
+        message: 'Đã gửi câu hỏi. CRABOR sẽ phản hồi trong ít phút.',
+      });
+    }
     if (isConsultation) {
       try {
         const replyText = await composeConsultationReply({ role: role || 'customer', name, message });
