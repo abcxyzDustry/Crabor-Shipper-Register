@@ -370,6 +370,15 @@ test('shipper gian dối bằng chứng: agent phạt 8% giá trị đơn (Đi�
   const fine = repos.db.deductions.find((d) => d.status === 'pending' && d.ownerType === 'shipper' && d.amount === 10400);
   assert.ok(fine, 'phải ghi sổ phạt chờ nộp');
   assert.equal(repos.db.shippers[0].finePending, 10400);
+
+  // Chuông thông báo không lẫn chéo: quán (partner) không nhận bảng kê điều
+  // chỉnh/phạt của shipper; shipper mới là người nhận thông báo khoản phạt.
+  const partnerAdj = repos.db.notifications.filter((n) => n.ownerType === 'partner' && n.title === 'Bảng kê điều chỉnh từ khiếu nại');
+  assert.equal(partnerAdj.length, 0, 'partner không được nhận thông báo khấu trừ/phạt của shipper');
+  const shipperAdj = repos.db.notifications.filter((n) => n.ownerType === 'shipper' && n.title === 'Bảng kê điều chỉnh từ khiếu nại');
+  assert.equal(shipperAdj.length, 1, 'shipper nhận đúng 1 thông báo bảng kê của mình');
+  const partnerCreate = repos.db.notifications.find((n) => n.ownerType === 'partner' && n.type === 'support_case');
+  assert.ok(partnerCreate && !partnerCreate.body.includes('Khấu trừ dự kiến'), 'thông báo tạo hồ sơ gửi quán không nhắc khoản khấu trừ của shipper');
 });
 
 test('ảnh chứng minh khách gian dối: bác khiếu nại, khóa COD 30 ngày (PL-IX-4)', async () => {

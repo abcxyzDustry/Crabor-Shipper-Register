@@ -755,16 +755,23 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     const deadlineText = row.partnerDeadline
       ? new Date(row.partnerDeadline).toLocaleString('vi-VN')
       : `${decision.partnerWindowHours || 24} giờ`;
-    const body = [
-      `Lý do khiếu nại: ${issueLabel}.`,
-      decision.partnerMessage,
-      citeRefs.length ? `Căn cứ: ${citeRefs.join(', ')} (Thỏa thuận hợp tác Đối tác và Chính sách nền tảng).` : '',
-      decision.deduction.amount > 0 ? `Khấu trừ dự kiến: ${fmt(decision.deduction.amount)} (Điều 7.2, 7.3).` : '',
-      decision.needPartnerResponse
-        ? `Vui lòng giải trình trước ${deadlineText}: nộp giải trình kèm ảnh xác nhận lấy hàng và ảnh giao hàng thành công ngay trong ứng dụng.`
-        : '',
-    ].filter(Boolean).join(' ').slice(0, 500);
     for (const t of targets) {
+      // Nội dung riêng cho từng bên: shipper chỉ thấy phần việc/phần tiền của
+      // shipper, quán chỉ thấy phần của quán — tránh lẫn thông báo hai chiều.
+      const isShipper = t.ownerType === 'shipper';
+      const mineDeduction = decision.deduction && decision.deduction.amount > 0
+        && decision.deduction.from === t.ownerType;
+      const body = [
+        `Lý do khiếu nại: ${issueLabel}.`,
+        isShipper
+          ? `Bạn là shipper của đơn này.${decision.needPartnerResponse ? ' Bạn có quyền giải trình kèm ảnh xác nhận lấy hàng và ảnh giao hàng trước khi kết luận có hiệu lực (Điều 6.4).' : ''}`
+          : decision.partnerMessage,
+        citeRefs.length ? `Căn cứ: ${citeRefs.join(', ')} (Thỏa thuận hợp tác Đối tác và Chính sách nền tảng).` : '',
+        mineDeduction ? `Khấu trừ dự kiến từ ví của bạn: ${fmt(decision.deduction.amount)} (Điều 7.2, 7.3).` : '',
+        decision.needPartnerResponse
+          ? `Vui lòng giải trình trước ${deadlineText}: nộp giải trình kèm ảnh xác nhận lấy hàng và ảnh giao hàng thành công ngay trong ứng dụng.`
+          : '',
+      ].filter(Boolean).join(' ').slice(0, 500);
       try {
         await repos.notify({
           ownerType: t.ownerType, ownerId: t.ownerId, type: 'support_case',
@@ -805,22 +812,30 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
     }
     const customerSummary = customerLines.join(' ');
 
-    // Câu cho ĐỐI TÁC/SHIPPER: nói rõ trách nhiệm, số tiền, căn cứ
+    // Câu cho từng bên chịu trách nhiệm: chỉ bên nào gánh khấu trừ/phạt mới
+    // nhận dòng tiền đó — tránh lẫn thông báo của shipper sang quán và ngược lại.
     const label = ISSUE_LABELS[row.issueType] || row.issueType;
-    const partnerLines = [`Đơn ${row.orderId || row.caseId}: khiếu nại "${label}" đã có kết luận.`];
-    if (amount > 0) partnerLines.push(`CRABOR đã hoàn ${fmt(amount)} cho khách.`);
-    if (result.deduction && result.deduction.amount > 0) {
-      partnerLines.push(result.deduction.status === 'debited'
-        ? `Khoản ${fmt(result.deduction.amount)} đã khấu trừ vào ví của bạn (Điều 6.2, 7.2).`
-        : `Khoản ${fmt(result.deduction.amount)} sẽ được cấn vào bảng kê đối soát kế tiếp (Điều 7.3).`);
-    }
-    if (result.penalty && result.penalty.applied) {
-      partnerLines.push(`Mức xử lý: ${PENALTY_LABEL_VI[result.penalty.level] || result.penalty.level}.`);
-    }
-    if (result.penalty && result.penalty.fineAmount > 0) {
-      partnerLines.push(`Khoản phạt gian dối khi giải quyết khiếu nại ${fmt(result.penalty.fineAmount)}: tài khoản tạm dừng nhận đơn mới cho đến khi nộp đủ phạt qua ví hoặc bảng kê đối soát.`);
-    }
-    const partnerSummary = partnerLines.join(' ');
+    const liable = row.decision && row.decision.liableParty;
+    const buildPartySummary = (party) => {
+      const lines = [`Đơn ${row.orderId || row.caseId}: khiếu nại "${label}" đã có kết luận.`];
+      if (amount > 0) lines.push(`CRABOR đã hoàn ${fmt(amount)} cho khách.`);
+      if (result.deduction && result.deduction.amount > 0 && row.deduction && row.deduction.from === party) {
+        lines.push(result.deduction.status === 'debited'
+          ? `Khoản ${fmt(result.deduction.amount)} đã khấu trừ vào ví của bạn (Điều 6.2, 7.2).`
+          : `Khoản ${fmt(result.deduction.amount)} sẽ được cấn vào bảng kê đối soát kế tiếp (Điều 7.3).`);
+      }
+      if (result.penalty && result.penalty.applied && liable === party) {
+        lines.push(`Mức xử lý: ${PENALTY_LABEL_VI[result.penalty.level] || result.penalty.level}.`);
+      }
+      if (result.penalty && result.penalty.fineAmount > 0 && liable === party) {
+        lines.push(`Khoản phạt gian dối khi giải quyết khiếu nại ${fmt(result.penalty.fineAmount)}: tài khoản tạm dừng nhận đơn mới cho đến khi nộp đủ phạt qua ví hoặc bảng kê đối soát.`);
+      }
+      return lines.join(' ');
+    };
+    const partnerBears = (result.deduction && result.deduction.amount > 0 && row.deduction && row.deduction.from === 'partner')
+      || (result.penalty && result.penalty.applied && liable === 'partner');
+    const shipperBears = (result.deduction && result.deduction.amount > 0 && row.deduction && row.deduction.from === 'shipper')
+      || (result.penalty && result.penalty.applied && liable === 'shipper');
 
     if (row.customerId) {
       try {
@@ -831,15 +846,26 @@ function createService({ repos, config, clock = () => new Date(), logger = conso
         });
       } catch (e) { /* ignore */ }
     }
-    if (row.partnerId && (result.deduction || result.penalty)) {
-      const ownerType = row.partnerType === 'shipper' ? 'shipper' : 'partner';
+    if (partnerBears && row.partnerId && row.partnerType !== 'shipper') {
       try {
         await repos.notify({
-          ownerType, ownerId: row.partnerId, type: 'support_case',
-          title: 'Bảng kê điều chỉnh từ khiếu nại', body: partnerSummary.slice(0, 500),
+          ownerType: 'partner', ownerId: row.partnerId, type: 'support_case',
+          title: 'Bảng kê điều chỉnh từ khiếu nại', body: buildPartySummary('partner').slice(0, 500),
           ref: row.caseId, refModule: row.module,
         });
       } catch (e) { /* ignore */ }
+    }
+    if (shipperBears) {
+      const shipperOwnerId = row.shipperId || (row.partnerType === 'shipper' ? row.partnerId : null);
+      if (shipperOwnerId) {
+        try {
+          await repos.notify({
+            ownerType: 'shipper', ownerId: shipperOwnerId, type: 'support_case',
+            title: 'Bảng kê điều chỉnh từ khiếu nại', body: buildPartySummary('shipper').slice(0, 500),
+            ref: row.caseId, refModule: row.module,
+          });
+        } catch (e) { /* ignore */ }
+      }
     }
     await repos.addEvent({ caseId: row.caseId, type: 'notified', actor: 'agent', message: 'Đã gửi kết quả cho khách và đối tác', at });
   }
