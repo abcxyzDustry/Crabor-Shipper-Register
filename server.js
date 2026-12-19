@@ -3236,12 +3236,12 @@ async function sendPushToUsers(tokens, title, body, data = {}) {
 
 //  CRON JOBS — Surge notifications + Promos (Asia/Ho_Chi_Minh)
 
-// ── NHẮC KÝ HỢP ĐỒNG MỖI 24H ──
+// ── NHẮC KÝ HỢP ĐỒNG MỖI THÁNG ──
 // Shipper/đối tác đã duyệt mà chưa ký thỏa thuận: gửi mail + thông báo trong app
-// (chuông + push). Chặn lặp bằng contractReminderAt: chỉ nhắc lại khi đã qua 24h
-// kể từ lần nhắc trước — cron kiểm tra mỗi giờ nên không phụ thuộc giờ chạy lại.
+// (chuông + push). Chặn lặp bằng contractReminderAt: chỉ nhắc lại khi đã qua
+// 30 ngày kể từ lần nhắc trước — cron kiểm tra mỗi giờ nên không phụ thuộc giờ chạy lại.
 async function sendContractReminders() {
-  const cutoff = new Date(Date.now() - 24 * 3600e3);
+  const cutoff = new Date(Date.now() - 30 * 86400e3);
   const dueQ = {
     contractSigned: { $ne: true },
     status: { $in: ['approved', 'active'] },
@@ -3290,7 +3290,7 @@ function startCronJobs() {
     }, { timezone: "Asia/Ho_Chi_Minh" });
 
     // Mỗi giờ kiểm tra 1 lần: nhắc ký hợp đồng cho tài khoản đã duyệt mà chưa ký,
-    // tối đa 1 lần/24h/người (gate bằng contractReminderAt trong hàm).
+    // tối đa 1 lần/30 ngày/người (gate bằng contractReminderAt trong hàm).
     cron.schedule("0 * * * *", async () => {
       try { await sendContractReminders(); }
       catch(e) { console.error("[Cron] contract-reminder", e.message); }
